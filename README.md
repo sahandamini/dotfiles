@@ -197,6 +197,27 @@ domain control with a Porkbun DNS record, so it needs a Porkbun API key.
 [docs/secrets.md](docs/secrets.md) describes the age key and how to change a
 secret. Read the logs with `journalctl -u caddy-lab -f`.
 
+## Rebuild the VM
+
+Use these steps when the VM breaks or you recreate it. The dotfiles restore
+the tools and config. The steps below restore the state that the dotfiles do
+not hold.
+
+1. Create and start `devbox` as in [Lima VM](#lima-vm). Then run the bootstrap
+   on the VM.
+2. When setup asks for the age key, paste it from Bitwarden.
+3. A new VM has new SSH host keys. On the Mac, compare the fingerprint from
+   `limactl shell devbox -- ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`
+   with the SSH warning. If they match, run `ssh-keygen -R lima-devbox`.
+4. Run `tailscale ip -4` on the VM. If the address changed, update the `*.lab`
+   A record in Porkbun and the address in `home/.chezmoidata.toml`.
+5. Sign in on the VM: `gh auth login`, `claude`, `codex`, and
+   `coderabbit auth login`.
+6. Pair each device again with `mise run t3-pair`.
+7. Clone the repos into `~/dev`.
+8. Restore each project's `.env.local` values from Bitwarden. Old encrypted
+   values do not decrypt, because each VM has its own varlock key.
+
 ## Updating from upstream
 
 See [UPDATING.md](UPDATING.md) for the review, tool-selection, and sync process.

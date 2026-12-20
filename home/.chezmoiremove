@@ -12,3 +12,13 @@
 .config/mise/tasks/new-tanstack-app
 .agents/skills/tools
 .agents/skills/workflow
+.config/herdr/config.toml
+.config/opencode/opencode.json
+.config/gh-dash
+.config/pi
+.agents/skills/browser-use
+.agents/skills/hunk
+.agents/skills/improve-codebase-architecture
+.agents/skills/tanstack-react-start
+.agents/skills/tanstack-react-start-server-components
+.agents/skills/wayfinder

@@ -10,7 +10,7 @@ paste the key or a secret into an agent chat.
 
 ## New machine
 
-Run `bootstrap.sh`. When the repo holds encrypted files, setup asks for the age
+Run `scripts/bootstrap.sh`. When the repo holds encrypted files, setup asks for the age
 key. Paste the `AGE-SECRET-KEY-...` line from Bitwarden. The input stays hidden.
 Setup writes `~/.config/chezmoi/age-key.txt` (mode `600`) and the age settings
 in `~/.config/chezmoi/chezmoi.toml`.
@@ -21,7 +21,7 @@ step asks for the Porkbun keys instead.
 With `--yes` or no terminal, setup cannot ask. Pass the key file instead:
 
 ```sh
-DOTFILES_AGE_KEY_FILE=/path/to/age-key.txt bash bootstrap.sh --yes
+DOTFILES_AGE_KEY_FILE=/path/to/age-key.txt bash scripts/bootstrap.sh --yes
 ```
 
 Setup never overwrites an existing `chezmoi.toml`. If the file exists without

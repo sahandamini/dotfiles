@@ -9,9 +9,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from conftest import ROOT, mise_tools
-from test_setup import Shell
-from test_setup import linux as linux
+from conftest import ROOT, Shell, mise_tools
 
 # The fake applies `proxy add` and `proxy remove` the way pitchfork 2.29 does:
 # `proxy add` omits a daemon that equals the slug and keeps an existing namespace
@@ -558,6 +556,7 @@ MANAGED_SETTINGS = {
         "tld": tomllib.loads((ROOT / "home/.chezmoidata.toml").read_text())["proxy"][
             "tld"
         ],
+        "idle_timeout": "30m",
     },
     "supervisor": {"user": pwd.getpwuid(os.getuid()).pw_name},
 }

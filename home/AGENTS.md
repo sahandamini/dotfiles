@@ -4,152 +4,134 @@ Global rules for Sahand's agents.
 
 ## Environment
 
-Main coding sessions run on a lima Ubuntu VM on a MacBook Pro. Sahand connects
-over Tailscale SSH, and the Amphetamine app keeps the laptop awake. Clients and
-the server share no filesystem.
+Most sessions run on `devbox`, a Lima Ubuntu VM on Sahand's MacBook Pro. Some
+sessions run on the Mac itself. Sahand connects over Tailscale from the Mac, an
+iPhone, and a Windows PC. The Amphetamine app keeps the Mac awake. Clients and
+the VM share no filesystem.
 
-- Manage home-directory dotfiles with Chezmoi. Edit sources under
-  `~/.local/share/chezmoi/home` (`~/dotfiles` links to the repo). Then run
-  `chezmoi apply` for the changed targets only.
-- Make each URL that a client must load reachable from the client network, not
-  server-side localhost. Follow the `tailnet-publish` skill to share a URL or
-  file.
-- Caddy owns port 443 on the Tailscale IP. Never publish a Tailscale Serve
+- On the VM, make each URL that a client must load reachable over Tailscale,
+  not only on localhost. Follow the `tailnet-publish` skill to share a URL or a
+  file. On the Mac, localhost URLs are fine.
+- Caddy owns port 443 on the VM's Tailscale IP. Never publish a Tailscale Serve
   mapping on 443.
-- For browser work, follow the `browser-use` skill.
-- Herdr panes run non-login shells on Linux. Keep `shell_mode = "login"` in
-  `~/.config/herdr/config.toml`, so `.zprofile` PATH setup runs.
+- For browser work, follow the `browser` skill.
+
+Chezmoi manages home-directory dotfiles on every machine. Edit the sources in
+your task's checkout of the dotfiles repo, never the deployed files. Then apply
+only what changed: `chezmoi apply --source <checkout>/home <target>...`. That
+skips `run_` scripts. After you change one, run
+`chezmoi apply --source <checkout>/home --include scripts`.
 
 ## Version Control
 
 - Use Git. Preserve uncommitted work before you switch branches or worktrees.
-- Use Worktrunk for task worktrees. Run `wt switch --create <branch>` to create
-  one. In a non-interactive shell, read the printed path and use it as the
-  working directory; `wt` cannot change the parent process directory.
-- Approve only the Worktrunk hooks on `main`. A hook on `main` passed review in
-  its PR. If `wt` fails with "Cannot prompt for approval", do these steps in the
-  main checkout:
+- Open one PR for each task. Split concerns into commits, not PRs. Open
+  separate or stacked PRs only when Sahand asks.
+- Commit each change after you check it, one commit for each concern. Rewrite
+  freely until a reviewer sees the PR. After that, add fixes as new commits
+  whose subject starts with `[review]`.
+- Do not make scratch commits (`wip`, `tmp`) or backup branches. Never rewrite
+  or force-push the default branch or tags.
+- PRs squash-merge, so the PR title becomes the commit on `main`. Match the
+  recent titles of the repo.
+- Rebase onto the base branch before review. Merge it in after review starts.
+- Stacked PRs live in one `gh stack`. When you close or replace a PR in a
+  stack, unstack or rebuild the stack in the same turn. GitHub does not move
+  the base of a closed PR, and new PRs land outside the stack.
 
-  1. If the main checkout is on `main`, run `git pull --ff-only origin main`.
-  2. Run `git show origin/main:.config/wt.toml | cmp - .config/wt.toml`.
-  3. If the checkout is not on `main`, or `git pull` or `cmp` fails, tell
-     Sahand. Also tell Sahand if `origin` is not a `sahandamini` or
-     `Skin-Groove` repo on `github.com`. In these cases, skip steps 4 and 5.
-  4. Run `wt config approvals add --yes`. Then retry the `wt` command from its
-     original directory.
-  5. If the retry fails, tell Sahand.
+## Worktrees
 
-  While you wait for Sahand, continue with work that does not need `wt`.
+Each task gets its own branch and worktree. Never work in a main checkout
+(`~/dev/<repo>`, `~/apps/<repo>`, `~/.local/share/chezmoi`). A main checkout
+stays on the default branch.
 
+- **T3 Code** makes one worktree for each thread under
+  `~/.t3/worktrees/<repo>/`. It removes the worktree after the PR of the
+  thread merges.
+- **Elsewhere,** run `wt switch --create <branch>`. Worktrunk makes the
+  worktree under `~/.worktrees/<repo>/` and copies ignored files such as
+  `.env.local` into it. In a non-interactive shell, read the printed path and
+  use it as the working directory; `wt` cannot change the parent directory.
 - Never pass `--yes` or `--no-hooks` to `wt switch` or `wt remove`. `--yes`
   runs hooks without review, and `--no-hooks` skips the hook that deletes the
   dev URL.
 - If `wt switch --create` printed a dev URL, put that URL in each final report
   until you remove the worktree. To find a lost URL, run
   `pitchfork proxy status`. Remove `:9443` from the URL of the worktree.
-- Review the status and diff before each commit.
-- Keep each PR commit clean. To change existing work, amend the commit that owns
-  the change: run `git commit --fixup=<sha>`, then
-  `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash <base>`. Do not leave fixup
-  commits in a PR.
-- Rebase, reorder, split, squash, and force-push PR branches without
-  permission. Push rewrites with `git push --force-with-lease`.
-- Trunk history is immutable: `main`, tags, and other people's branches. Never
-  rewrite or force-push it without explicit permission for that exact
-  operation. Add a new commit instead.
 
-## Shipping PRs
+Approve only the Worktrunk hooks on `main`. A hook on `main` passed review in
+its PR. If `wt` fails with "Cannot prompt for approval", do these steps in the
+main checkout:
 
-When a task is complete, ship it without a prompt. Push its branch and open or
-update its PR.
+1. If the main checkout is on `main`, run `git pull --ff-only origin main`.
+2. Run `git show origin/main:.config/wt.toml | cmp - .config/wt.toml`.
+3. If the checkout is not on `main`, or `git pull` or `cmp` fails, tell
+   Sahand. Also tell Sahand if `origin` is not a `sahandamini` or
+   `Skin-Groove` repo on `github.com`. In these cases, skip steps 4 and 5.
+4. Run `wt config approvals add --yes`. Then retry the `wt` command from its
+   original directory.
+5. If the retry fails, tell Sahand.
 
-### Ship Lanes
+While you wait for Sahand, continue with work that does not need `wt`.
 
-Each task uses one lane:
+Never reset, rebase, or commit in the worktree of another thread. That can
+drop its unpushed commits. If you move a branch that another worktree has
+checked out, post the old and new SHAs so that thread can rebase.
 
-- **full-send**: Merge the PR without a prompt when it is merge-ready.
-- **full-review**: After the first push, ask the user for feedback. Ask before
-  merge.
+Leave dev servers running between turns, so Sahand can preview. Pitchfork
+stops an idle dev server after 30 minutes and starts it again on the next
+request.
 
-Use full-review by default. Use full-send only when the user names it for the
-task (for example with "full send" in the prompt). Never select full-send on
-your own. Move back to full-review and tell the user if the change grows to
-touch auth, secrets, user data, migrations, or production, or if it cannot be
-easily reverted.
+### Cleanup
 
-### One PR for Each Task
+- Before a full-send merge, or when work is dropped, stop the services of the
+  worktree: `pitchfork stop dev`, plus the Docker services if it has them.
+- Copy out the untracked files that you still need before a merge removes a
+  worktree.
+- Close a PR that your task replaced, with a comment that links the
+  replacement, and delete its branch. Ask before you close any other PR.
+- If a PR that you opened cannot merge (the work was dropped, or its base
+  branch is gone), tell Sahand and offer to close it. A merged stacked PR whose
+  base was not the default branch never reached it; tell Sahand that too.
+- Remove `wt` worktrees (`wt remove`) and the local branches that you made
+  after they merge or are dropped. `mise run repo-prune` clears merged
+  worktrees, branches, and orphaned dev servers in every repo. It skips dirty
+  work and anything less than a day old, so run it after each merge.
 
-Open one PR for each task. A large PR is acceptable. Each PR costs one review,
-so do not split a task into more PRs. Split the work into one commit for each
-concern. The reviewer reads one commit at a time.
+## Repos
 
-Stack PRs in two cases only. Keep dependencies below consumers.
+Sahand's repos live in `~/dev`. `mise run app:new` creates new apps in
+`~/apps` from the `sahandamini/tanstack-template` fork. `sahandamini/dotfiles`
+is this Chezmoi source.
 
-- Dependent work must continue while the previous PR waits for review or CI.
-- Cleanups accumulate in a high-churn PR. Move them to one PR at the bottom of
-  the stack and merge it first.
+Most repos are public. Never commit secrets, tokens, or private details. Never
+read or print secret values. Projects keep secrets with varlock: `.env.schema`
+is committed, and `.env.local` holds the encrypted values. Follow the `varlock`
+skill.
 
-For a stacked PR, branch from the branch below and open the PR with
-`gh pr create --base <branch-below>`.
+## Workflows
 
-Own each PR until it is merged or merge-ready. Fix failures without a prompt.
-Wait on checks with `gh pr checks <pr> --watch`, not chained `sleep` calls.
+Normal work is iteration: change, show, and take the next instruction.
+Shipping is opt-in and goes up one step at a time:
 
-### Code Review
+1. "file a PR": `file-pr` opens the PR, pushes every change, and gets CI green.
+2. "babysit": `ship`, from its review step, gets the PR reviewed and ready.
+3. "full stop": `ship` also finishes and proves the change without a prompt,
+   and stops when the PR is ready to merge.
+4. "full send": `ship` then merges the PR and does the Cleanup steps above.
 
-If the changes are large and need a second pass, run 1 to 3 adversarial reviews
-with a subagent. Never run more than 3 reviews; findings degrade into noise
-after 3 rounds. CodeRabbit does not count toward this limit.
+Report only the watcher wakes that Sahand would act on, not routine ones
+(preview deploys, skipped automatic reviews, bot summary edits).
 
 CodeRabbit allows about 1 PR review each hour on free public repos, and 3 CLI
-reviews. Before each PR review request, run
+reviews. Outside `ship`, ask before you request a review that Sahand did not
+ask for. Before each PR review request, run
 `coderabbit review --deep --agent --committed --base <base>` in the worktree.
-`--deep` uses the PR review policy at the CLI cost. Fix real findings in the
-commit that owns them. If the CLI is not signed in, tell the user and continue.
-Push all fixes for a round at once. Do not push while a review runs: the new
-push cancels the review, but the review still counts.
+`--deep` uses the PR review policy at the CLI cost. Fix real findings before
+you push. If the CLI is not signed in, tell Sahand and continue.
 
-Request a CodeRabbit review with `@coderabbitai review`. In full-send, request
-it after green CI. In full-review, request it after the user gives feedback. Do
-not use CodeRabbit autofix. It adds commits outside the commit-per-concern
-structure. Fix real findings by hand in the commit that owns them. Reply in each
-thread with the fix or the false-positive reason, then resolve it. After each
-round of fixes, request another review. Continue until CodeRabbit approves the
-PR.
-
-### Clean Up
-
-A PR is merge-ready when CodeRabbit approved it, all checks and deploys are
-green, and all threads are resolved. After a stack update, recheck each affected
-PR. Merge bottom-up with
-`gh pr merge <pr> --repo <owner>/<repo> --squash --delete-branch`. From another
-checkout, gh without `--repo` removes the task worktree and skips its `wt`
-hooks.
-
-Before you merge the next PR, update the stack. Before each rebase, run
-`git merge-base --fork-point <parent>` in that worktree. If it prints nothing,
-tell Sahand and stop. `<parent>` is the branch below.
-
-1. Run `git fetch origin`. If it fails, tell Sahand and stop. In the next PR's
-   worktree, run
-   `git rebase --fork-point --onto origin/main <branch-below>`.
-2. Restack each higher PR, from the bottom up. In its worktree, run
-   `git rebase --fork-point <parent>`.
-3. Force-push each rebased branch. Change the next PR's base with
-   `gh pr edit <pr> --base main`.
-
-`--fork-point` reads the parent branch reflog. It finds the true fork point
-after the parent was amended. `wt remove` deletes that reflog, so remove the
-lower worktree only after step 1.
-
-After the merge, remove the task worktree as the last action of the task:
-
-1. Run `git fetch --prune origin`. Then run
-   `wt remove --foreground <branch>` from outside the worktree. Remove
-   worktrees only with `wt remove`. Never remove the main checkout.
-2. If `wt` keeps the branch as unmerged, tell Sahand. Do not pass `-D` or
-   `-f`.
-3. Use the t3 MCP to settle the thread. Do not archive it.
+For a second opinion, use `review-loop`. Name a model to get the view of
+another model.
 
 ## Style
 

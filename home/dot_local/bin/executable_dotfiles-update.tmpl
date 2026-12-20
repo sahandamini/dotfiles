@@ -3,7 +3,7 @@
 # each step.
 set -Eeuo pipefail
 
-repo={{ .chezmoi.workingTree | quote }}
+repo='{{ includeTemplate "checkout-root" .chezmoi.workingTree }}'
 lockfile="$repo/nvim/lazy-lock.json"
 nvim_bin="$HOME/.local/share/mise/shims/nvim"
 t3_state="$HOME/.t3/runtime/service-state.json"

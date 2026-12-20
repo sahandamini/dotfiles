@@ -48,6 +48,7 @@ Keep:
   `bootstrap.ps1` (native Windows chezmoi) owns the WezTerm config.
 - Catppuccin Macchiato with no light/dark pair.
 - Emacs key bindings in zsh (`bindkey -e`), not vi mode.
+- Global Node 24, not 22. CodeRabbit CLI 1.0 needs Node 24.6 or later.
 - Worktrunk hook approval steps and dev URL reports in `home/AGENTS.md`, and the
   `pre-start` copy hook in `home/dot_config/worktrunk/config.toml`.
 - The CodeRabbit CLI check before each PR review request, in `home/AGENTS.md`.

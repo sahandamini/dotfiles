@@ -1,6 +1,6 @@
 [tools]
 # ── JavaScript / TypeScript ──────────────────────────────────────
-"node" = "22"
+"node" = "24"
 "vite-plus" = "latest"
 "npm:pnpm" = "latest"
 "npm:corepack" = "latest"

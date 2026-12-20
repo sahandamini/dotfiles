@@ -1,6 +1,6 @@
 [tools]
 "codex" = "latest"
 "claude" = "latest"
-# Its postinstall script installs the binary. 1.0 needs Node 24+; keep 0.9
-# until the global node moves to 24.
-"npm:coderabbit" = { version = "0.9", allow_builds = ["coderabbit"] }
+# Its postinstall script installs the binary. 0.9.9+ fail its release signature
+# check on Node 22 (1.0 needs Node 24.6+); keep 0.9.8 until node moves to 24.
+"npm:coderabbit" = { version = "0.9.8", allow_builds = ["coderabbit"] }

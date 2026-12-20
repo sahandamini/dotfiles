@@ -1,4 +1,5 @@
-{{- $host := includeTemplate "host-kind" (dict "os" .chezmoi.os "osrelease" (get .chezmoi.kernel "osrelease" | default "")) -}}
+**/__pycache__
+{{ $host := includeTemplate "host-kind" (dict "os" .chezmoi.os "osrelease" (get .chezmoi.kernel "osrelease" | default "")) -}}
 {{/* ~/dotfiles links to the repo; a real directory there is a checkout from
      before the move to ~/.local/share/chezmoi, so leave it alone. */ -}}
 {{ $dotfiles := joinPath .chezmoi.homeDir "dotfiles" -}}
@@ -10,6 +11,14 @@ dotfiles
 .config/caddy-lab
 .config/pitchfork
 .config/mise/tasks/setup-caddy
+.local/bin/chrome-devtools-mcp-headless
+{{ end }}
+{{ if eq $host "mac" }}
+{{/* Only the devbox shares URLs over the tailnet. */ -}}
+.agents/skills/tailnet-publish
+{{ end }}
+{{ if not (has $host (list "linux" "mac")) }}
+.claude.json
 {{ end }}
 {{ if ne .chezmoi.os "darwin" }}
 .config/lima
@@ -18,13 +27,6 @@ dotfiles
 {{ if ne .chezmoi.os "linux" }}
 .config/systemd
 {{ end }}
-.config/herdr/.plugins.lock
-.config/herdr/herdr-client.log
-.config/herdr/herdr-client.sock
-.config/herdr/herdr-server.log
-.config/herdr/herdr.sock
-.config/herdr/release-notes.json
-.config/herdr/session.json
 {{ if ne .chezmoi.os "windows" }}
 .config/wezterm
 {{ else }}
@@ -34,7 +36,7 @@ dotfiles
 !AGENTS.md
 !.ssh{,/**}
 !.config
-!.config/{opencode,wezterm}{,/**}
+!.config/wezterm{,/**}
 {{ end }}
 {{/* Without age, chezmoi keeps the .age suffix in target names. */ -}}
 {{ if ne (get .chezmoi.config "encryption" | default "") "age" }}

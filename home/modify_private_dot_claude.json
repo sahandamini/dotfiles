@@ -1,0 +1,27 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /* The Mac and the devbox only (see .chezmoiignore). Claude Code keeps
+     sign-in and session state in this file and rewrites it while it runs, so
+     manage only the chrome-devtools MCP server and pass everything else
+     through. The browser skill explains how each machine's server behaves. */ -}}
+{{- $config := dict -}}
+{{- if trim .chezmoi.stdin -}}
+{{-   $config = .chezmoi.stdin | fromJson -}}
+{{- end -}}
+{{- $server := dict -}}
+{{- if eq .chezmoi.os "darwin" -}}
+{{- /* Attach to the user's running Chrome, with its sign-ins, through the
+       DevToolsActivePort file in its profile. Needs Chrome 144+ with remote
+       debugging on at chrome://inspect/#remote-debugging; Chrome asks before
+       each connection. Disconnect after 10 idle minutes; the next call
+       reconnects. Send Google no usage statistics or CrUX lookups. */ -}}
+{{-   $profile := joinPath .chezmoi.homeDir "Library" "Application Support" "Google" "Chrome" -}}
+{{-   $args := list "-y" "chrome-devtools-mcp@latest" "--autoConnect" "--userDataDir" $profile "--idleTimeout" "10m" "--no-usage-statistics" "--no-performance-crux" -}}
+{{-   $server = dict "type" "stdio" "command" "npx" "args" $args -}}
+{{- else -}}
+{{-   $server = dict
+        "type" "stdio"
+        "command" (joinPath .chezmoi.homeDir ".local" "bin" "chrome-devtools-mcp-headless")
+        "args" list
+-}}
+{{- end -}}
+{{- $config | setValueAtPath "mcpServers.chrome-devtools" $server | toPrettyJson -}}

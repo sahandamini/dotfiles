@@ -5,18 +5,18 @@ Personal machine setup managed with chezmoi and mise.
 ## Bootstrap
 
 Run the bootstrap script for your OS. The shell script detects the OS and runs
-`setup/linux.sh` or `setup/darwin.sh`.
+`scripts/linux.sh` or `scripts/darwin.sh`.
 
-macOS and Linux (the Lima VM, WSL, servers):
+macOS and Linux (the Lima VM, WSL, servers; Ubuntu, Debian, or Arch):
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/sahandamini/dotfiles/main/bootstrap.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/sahandamini/dotfiles/main/scripts/bootstrap.sh)
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/sahandamini/dotfiles/main/bootstrap.ps1 | iex
+irm https://raw.githubusercontent.com/sahandamini/dotfiles/main/scripts/bootstrap.ps1 | iex
 ```
 
 The repo lives at `~/.local/share/chezmoi`, chezmoi's default source directory.
@@ -27,7 +27,7 @@ Chezmoi links `~/dotfiles` to it.
 Pass bootstrap options after the command:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/sahandamini/dotfiles/main/bootstrap.sh) --profile core --yes
+bash <(curl -fsSL https://raw.githubusercontent.com/sahandamini/dotfiles/main/scripts/bootstrap.sh) --profile core --yes
 ```
 
 Run `bootstrap.sh --help` to list options.
@@ -48,7 +48,7 @@ Run `bootstrap.sh --help` to list options.
 
 ### macOS
 
-`setup/darwin.sh` installs the Xcode CLT and mise, signs in to GitHub, installs
+`scripts/darwin.sh` installs the Xcode CLT and mise, signs in to GitHub, installs
 Nix (multi-user, asks for sudo) for the `nix:` tools, applies the dotfiles, and
 runs `mise install`.
 
@@ -59,24 +59,23 @@ its default settings: NAT networking with DNS tunneling. The dotfiles manage no
 `.wslconfig`, `/etc/wsl.conf`, or `/etc/hosts`.
 
 Run `bootstrap.ps1` on Windows for the WezTerm config. It installs Git, mise,
-chezmoi, and opencode on Windows, then applies only the files that Windows
-programs read: `.ssh`, the opencode and WezTerm configs, and `AGENTS.md`.
+and chezmoi on Windows, then applies only the files that Windows programs read:
+`.ssh`, the WezTerm config, and `AGENTS.md`.
 
 ## Layout
 
 | Path                                      | What it is                               |
 | ----------------------------------------- | ---------------------------------------- |
-| `bootstrap.sh`, `bootstrap.ps1`           | entry points that fetch the source       |
-| `setup/`                                  | macOS and Linux machine setup            |
+| `scripts/bootstrap.sh`, `scripts/bootstrap.ps1` | entry points that fetch the source |
+| `scripts/`                                | macOS and Linux machine setup            |
 | `tests/`                                  | setup regression and smoke tests         |
 | `home/`                                   | chezmoi source state for `$HOME`         |
 | `home/.chezmoidata.toml`                  | shared data: app domain, Lima VM, themes |
-| `mise-global/config.toml`                 | global mise settings and language runtimes |
+| `mise-global/config.toml`                 | global mise settings and plugins         |
 | `mise-global/conf.d/*.toml`               | global tools, grouped by purpose         |
-| `home/dot_config/mise/create_mise.lock`   | first lockfile for a new machine         |
 | `nvim/lazy-lock.json`                     | nvim plugin versions for every machine   |
 
-Change the terminal theme (Ghostty, WezTerm, Herdr, nvim) in
+Change the terminal theme (Ghostty, WezTerm, nvim) in
 `home/.chezmoidata.toml`.
 
 ## Commands
@@ -86,7 +85,7 @@ Run from the repo root:
 ```bash
 mise run check                    # shellcheck, ruff, and basedpyright
 mise run test                     # setup regression tests
-mise run test:e2e                 # real Ubuntu setup in Docker
+mise run test:e2e                 # real Arch and Ubuntu setup in Docker
 mise run debug:linux              # local setup in a fresh Ubuntu container
 ```
 
@@ -119,7 +118,7 @@ List everything with `mise tasks --all`.
 Run `dotfiles update` on each machine. `dotfiles` alone opens the repo. The
 update runs `~/.local/bin/dotfiles-update`, which does these steps in order:
 
-1. Update mise (`mise self-update`). A newer lockfile can need a newer mise.
+1. Update mise (`mise self-update`).
 2. Pull the repo and apply it (`chezmoi update`). This step also pulls the
    nvim plugin versions that other machines committed.
 3. Install new tools and upgrade the rest (`mise install`, `mise up`).
@@ -145,21 +144,10 @@ nvim --headless '+Lazy! restore' +qa
 
 Then commit the restored lockfile, so other machines get the rollback.
 
-chezmoi writes `~/.config/mise/mise.lock` only when it is missing. After that,
-each machine owns its mise lockfile.
-
 ## Updating tools
 
-chezmoi writes `~/.config/mise/mise.lock` only when it is missing. After that,
-each machine owns its lockfile, and `mise up` upgrades it there.
-
-To refresh the lockfile for new machines, regenerate it with entries for all
-four platforms, copy it into the repo, then commit it:
-
-```bash
-GITHUB_TOKEN=$(gh auth token) mise lock --global --platform linux-arm64,linux-x64,macos-arm64,macos-x64
-cp ~/.config/mise/mise.lock "$(chezmoi source-path ~/.config/mise/mise.lock)"
-```
+`mise up` upgrades the tools on each machine. `minimum_release_age` keeps every
+machine on releases that are at least a day old.
 
 `~/.config/mise/config.toml` and `~/.config/mise/conf.d` link to
 `mise-global/` in the repo. `mise use -g` and manual edits change the tracked

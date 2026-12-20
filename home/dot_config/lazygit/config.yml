@@ -1,0 +1,7 @@
+promptToReturnFromSubprocess: false
+git:
+  diffRenderers:
+    - command: difft --graph-limit=500000 --byte-limit=500000 --color=always --display=inline
+      type: extDiff
+    - command: delta --dark --paging=never --line-numbers --side-by-side --tabs 2
+      colorArg: never

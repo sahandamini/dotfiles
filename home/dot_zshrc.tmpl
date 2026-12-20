@@ -11,15 +11,19 @@ if (( ! $+commands[infocmp] )) || [[ -z "$TERM" ]] || ! infocmp "$TERM" >/dev/nu
     export TERM=dumb
   fi
 fi
-export OPENCODE_EXPERIMENTAL_OXFMT=1
-export OLLAMA_HOST="http://127.0.0.1:11434"
-export DOTFILES={{ .chezmoi.workingTree | quote }}
-# Global-only mise setting for Herdr workspace copies.
-export MISE_TRUSTED_CONFIG_PATHS="$HOME/.herdr/worktrees/:$HOME/.herdr/workspaces/:$HOME/.t3/worktrees/:$HOME/.t3/workspaces/"
+export DOTFILES={{ includeTemplate "checkout-root" .chezmoi.workingTree | quote }}
 
 # ── Path ──────────────────────────────────────────────────────
 export PATH="$PATH:/usr/sbin:/sbin"
 export PATH="$PATH:$HOME/.local/bin"
+# Vite+ 1.9+ writes its env under XDG config; older installs used ~/.vite-plus.
+# Naming the XDG path here also stops `vp env setup` from appending its own
+# source line to .zshrc and .zshenv on every install. Its shims manage node,
+# npm, pnpm, yarn, and bun.
+_vp_env="${XDG_CONFIG_HOME:-$HOME/.config}/vite-plus/env"
+[[ -f $_vp_env ]] || _vp_env="$HOME/.vite-plus/env"
+[[ -f $_vp_env ]] && . "$_vp_env"
+unset _vp_env
 
 # ── History ───────────────────────────────────────────────────
 HISTFILE="$HOME/.zsh_history"
@@ -28,22 +32,38 @@ SAVEHIST=100000
 setopt EXTENDED_HISTORY INC_APPEND_HISTORY HIST_IGNORE_DUPS HIST_IGNORE_SPACE HIST_REDUCE_BLANKS
 
 # ── Initialization ────────────────────────────────────────────
-# Nix is loaded in .zprofile.
-eval "$(mise activate zsh)"
+# Nix is loaded in .zprofile. Use an absolute mise path so non-login shells
+# work before PATH is set; fall back to PATH.
+_mise="$HOME/.local/bin/mise"
+[[ -x $_mise ]] || _mise=mise
+eval "$("$_mise" activate zsh)"
+unset _mise
 
 # ── Aliases ───────────────────────────────────────────────────
-alias lg='lazygit'
+# lazygit, then cd into the repo it switched to (LAZYGIT_NEW_DIR_FILE).
+lg() {
+  local new_dir_file start_root new_dir
+  new_dir_file="$(mktemp -t lazygit-newdir.XXXXXX)" || return
+  start_root="$(git rev-parse --show-toplevel 2>/dev/null)"
+  LAZYGIT_NEW_DIR_FILE="$new_dir_file" lazygit "$@"
+  local rc=$?
+  new_dir="$(<"$new_dir_file")"
+  rm -f "$new_dir_file"
+  if [[ -n "$new_dir" && -d "$new_dir" && "$new_dir" != "$start_root" ]]; then
+    cd "$new_dir" || return
+  fi
+  return $rc
+}
 # Keep plain ls usable while eza is not installed yet (fresh machines).
 if (( $+commands[eza] )); then
   alias ls='eza -1 --icons --group-directories-first'
 fi
 alias k='kubectl'
 alias tree='erd'
-alias pr="gh-dash"
 alias gd='hunk diff --watch'
 dotfiles() {
   case "${1:-}" in
-  '') cd {{ .chezmoi.workingTree | quote }} ;;
+  '') cd {{ includeTemplate "checkout-root" .chezmoi.workingTree | quote }} ;;
   update) dotfiles-update ;;
   *)
     print -u2 'usage: dotfiles [update]'
@@ -54,24 +74,6 @@ dotfiles() {
 gr() {
   local root
   root=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
-  cd "$root"
-}
-
-gw() {
-  local root
-  if [[ -z "${HERDR_WORKSPACE_ID:-}" ]]; then
-    print 'gw: not inside a herdr pane' >&2
-    return 1
-  fi
-  root=$(herdr workspace list |
-    jq -er --arg id "$HERDR_WORKSPACE_ID" \
-      '.result.workspaces[] | select(.workspace_id == $id) | .worktree.checkout_path? // empty') ||
-    root=$(herdr pane list |
-      jq -er --arg id "$HERDR_WORKSPACE_ID" \
-        '[.result.panes[] | select(.workspace_id == $id)] |
-         sort_by(.pane_id | sub(".*:"; "") | ltrimstr("p") | tonumber) |
-         .[0].cwd // empty')
-  [[ -n "$root" ]] || { print 'gw: workspace checkout not found' >&2; return 1 }
   cd "$root"
 }
 
@@ -93,10 +95,7 @@ nvim()
     fi
 }
 
-vim()
-{
-    nvim "$@"
-}
+alias vim='nvim'
 
 function y() {
 	local tmp="$(mktemp -t "yazi-cwd.XXXXXX")" cwd
@@ -112,14 +111,14 @@ export PATH="$PATH:/Applications/Docker.app/Contents/Resources/bin/"
 # lima and limactl commands without an instance name use this VM.
 export LIMA_INSTANCE={{ .vm.name | quote }}
 {{ end }}
-{{ if eq $host "linux" -}}
-# ── Platform: Lima Guest ───────────────────────────────────────
-export OLLAMA_HOST="http://host.lima.internal:11434"
-{{ end }}
 
 # ── Completion ────────────────────────────────────────────────
+# Completions that CLIs install themselves. Must precede compinit.
+fpath=("$HOME/.local/share/zsh/site-functions" $fpath)
 autoload -Uz compinit
 compinit
+# mise completes its subcommands, task names, and task flags (#USAGE lines).
+source <(mise completion zsh)
 
 # ── FZF ───────────────────────────────────────────────────────
 source <(fzf --zsh)
@@ -142,10 +141,23 @@ fi
 eval "$(zoxide init zsh)"
 
 # ── Worktrunk ─────────────────────────────────────────────────
-eval "$(wt config shell init zsh)"
+(( $+commands[wt] )) && eval "$(wt config shell init zsh)"
 
 # ── Theme ─────────────────────────────────────────────────────
 eval "$(oh-my-posh init zsh --strict --config ~/.config/oh-my-posh/themes/theme.toml)"
+
+# ── Prompt spacing ────────────────────────────────────────────
+# Blank line between prompts. Sits here, not in the theme's first block,
+# so a Ctrl+L redraw (which skips precmd) hugs the top of the screen.
+typeset -g _prompt_shown=''
+_prompt_gap() {
+  if [[ -n "$_prompt_shown" ]]; then
+    print ''
+  fi
+  _prompt_shown=1
+}
+autoload -Uz add-zsh-hook
+add-zsh-hook precmd _prompt_gap
 
 bindkey -e
 KEYTIMEOUT=40
@@ -159,11 +171,3 @@ PATH="$PATH:/usr/sbin:/sbin"
 export PATH
 # Lima END
 {{ end -}}
-
-# ── Vite+ ─────────────────────────────────────────────────────
-# Vite+ appends this line to every shell profile that does not name the env
-# file; keeping it here stops that edit. Its shims manage node, npm, pnpm,
-# yarn, and bun. Since 1.2.0, Linux uses ~/.vite-plus like macOS.
-if [ -f "$HOME/.vite-plus/env" ]; then
-  . "$HOME/.vite-plus/env"
-fi

@@ -1,54 +1,12 @@
-import json
 import os
 import re
 import shlex
 import subprocess
 import tomllib
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from conftest import ROOT, mise_tools
-
-Shell = Callable[[str], subprocess.CompletedProcess[str]]
-
-
-@pytest.fixture
-def linux(tmp_path: Path) -> Shell:
-    proc_version = tmp_path / "proc-version"
-    proc_version.write_text("Linux version 6.8.0-generic\n")
-    env = {
-        **os.environ,
-        "HOME": str(tmp_path),
-        "PATH": "/usr/bin:/bin",
-        "TMPDIR": str(tmp_path),
-        "DOTFILES_ASSUME_YES": "true",
-        "DOTFILES_PROFILE": "core",
-        "DOTFILES_DIR": str(ROOT),
-        "DOTFILES_WITH": "",
-        "DOTFILES_SKIP_MANAGED_TOOLS": "false",
-        "XDG_CONFIG_HOME": str(tmp_path / ".config"),
-        "HOST_PROC_VERSION": str(proc_version),
-        "HOST_SYSTEMD_DIR": str(tmp_path / "no-systemd"),
-        "HOST_LIMA_AGENT": str(tmp_path / "no-lima-guestagent"),
-    }
-
-    def execute(script: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [
-                "bash",
-                "-Eeuo",
-                "pipefail",
-                "-c",
-                'source "$DOTFILES_DIR/setup/linux.sh"\n' + script,
-            ],
-            env=env,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-
-    return execute
+from conftest import ROOT, Shell, mise_tools
 
 
 def test_transcripts_are_private_and_unique(linux: Shell) -> None:
@@ -57,7 +15,7 @@ def test_transcripts_are_private_and_unique(linux: Shell) -> None:
         result = linux("""
 umask 022
 phase_gum() { :; }
-phase_apt() { :; }
+phase_packages() { :; }
 phase_git() { :; }
 phase_mise() { :; }
 phase_sign_in_notice() { printf 'mock authentication output\n'; }
@@ -94,21 +52,19 @@ if run_task 'Probe' --sudo probe 'two words' "a'b"; then exit 1; else rc=$?; fi
 
 @pytest.mark.parametrize("status", [0, 17])
 def test_dotfile_apply_captures_output_and_preserves_failures(
-    linux: Shell, tmp_path: Path, status: int
+    linux_tty: Shell, tmp_path: Path, status: int
 ) -> None:
     binary = tmp_path / "bin" / "chezmoi"
     binary.parent.mkdir()
     binary.write_text("""#!/usr/bin/env bash
 [[ "$1" == --source && "$2" == "$DOTFILES_DIR" ]] || exit 99
-if [[ "${*:3}" == '--no-tty init' ]]; then exit 0; fi
 [[ "${*:3}" == '--no-tty --error-on-conflict apply' ]] || exit 98
 [[ $DOTFILES_PROFILE == full && $DOTFILES_SKIP_MANAGED_TOOLS == true ]] || exit 97
-printf 'apply output marker\n'
+printf '{"plugin":"aamini.sample"}\n'
 exit "$APPLY_STATUS"
 """)
     binary.chmod(0o755)
-    script = f"""
-source "$DOTFILES_DIR/setup/linux.sh"
+    result = linux_tty(f"""
 export PATH="$HOME/bin:$PATH" APPLY_STATUS={status}
 PROFILE=full
 SKIP_MANAGED_TOOLS=true
@@ -124,60 +80,39 @@ gum() {{
 }}
 if phase_dotfiles; then rc=0; else rc=$?; fi
 [[ $rc == {status} ]]
-grep -q 'apply output marker' "$LOG_FILE"
+grep -q 'aamini.sample' "$LOG_FILE"
 grep -q 'chezmoi --source' "$LOG_FILE"
-"""
-    command = shlex.quote("bash -Eeuo pipefail -c " + shlex.quote(script))
-    result = linux(f"script -q -e -c {command} /dev/null")
+""")
     assert result.returncode == 0, result.stdout + result.stderr
     if status == 0:
-        assert "apply output marker" not in result.stdout
+        assert "aamini.sample" not in result.stdout
         assert "chezmoi --source" not in result.stdout
         assert re.search(r"✓ Dotfiles\s+applied", result.stdout)
+        assert "in a terminal to review" not in result.stdout
     else:
-        assert "apply output marker" in result.stdout
+        assert "aamini.sample" in result.stdout
         assert "✓ Dotfiles" not in result.stdout
+        assert "in a terminal to review" in result.stdout
 
 
-@pytest.mark.parametrize(
-    ("steps", "sections"),
-    [
-        ("", ["System", "Dotfiles", "Developer Tools", "Summary"]),
-        (
-            "docker,tailscale,pitchfork,t3",
-            [
-                "System",
-                "Dotfiles",
-                "Developer Tools",
-                "Services",
-                "Summary",
-            ],
-        ),
-        (
-            "t3",
-            [
-                "System",
-                "Dotfiles",
-                "Developer Tools",
-                "Services",
-                "Summary",
-            ],
-        ),
-    ],
-)
-def test_optional_sections(linux: Shell, steps: str, sections: list[str]) -> None:
+@pytest.mark.parametrize("steps", ["", "t3", "docker,tailscale,pitchfork,t3"])
+def test_optional_sections(linux: Shell, steps: str) -> None:
     result = linux(f"""
 PROFILE=full
 OPTIONAL_STEPS='{steps}'
 validate_optional_steps
 configure_sections
-for entry in "${{SECTIONS[@]}}"; do
-  printf '%s\n' "${{entry%%|*}}"
-done
-[[ "${{SECTIONS[0]}}" == 'System|apt git mise nix' ]]
+printf '%s\\n' "${{SECTIONS[@]}}"
 """)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == sections
+    expected = [
+        "System|packages git mise nix",
+        "Dotfiles|dotfiles",
+        "Developer Tools|mise_tools",
+    ]
+    if steps:
+        expected.append("Services|" + steps.replace(",", " "))
+    assert result.stdout.splitlines() == [*expected, "Summary|shell sign_in_notice"]
 
 
 @pytest.mark.parametrize("steps", ["invalid", "docker,invalid"])
@@ -200,9 +135,10 @@ def test_core_rejects_optional_steps(linux: Shell) -> None:
 
 
 @pytest.mark.parametrize("selection", ["", "mise_tools\\ntailscale\\nt3"])
-def test_optional_menu_controls_the_phase_list(linux: Shell, selection: str) -> None:
-    script = f"""
-source "$DOTFILES_DIR/setup/linux.sh"
+def test_optional_menu_controls_the_phase_list(
+    linux_tty: Shell, selection: str
+) -> None:
+    result = linux_tty(f"""
 PROFILE=full
 INTERACTIVE=true
 gum() {{
@@ -216,9 +152,7 @@ configure_sections
 printf 'selected=%s\\n' "$OPTIONAL_STEPS"
 printf 'skip-managed=%s\\n' "$SKIP_MANAGED_TOOLS"
 printf '%s\\n' "${{SECTIONS[@]}}"
-"""
-    command = shlex.quote("bash -Eeuo pipefail -c " + shlex.quote(script))
-    result = linux(f"script -q -e -c {command} /dev/null")
+""")
     assert result.returncode == 0, result.stdout + result.stderr
     if selection:
         assert "selected=tailscale,t3" in result.stdout
@@ -236,7 +170,7 @@ printf '%s\\n' "${{SECTIONS[@]}}"
 
 def test_bootstrap_forwards_optional_steps_in_preview(linux: Shell) -> None:
     result = linux(
-        'bash "$DOTFILES_DIR/bootstrap.sh" '
+        'bash "$DOTFILES_DIR/scripts/bootstrap.sh" '
         "--dry-run --yes --with t3 --skip-managed-tools"
     )
     assert result.returncode == 0, result.stderr
@@ -250,9 +184,9 @@ def test_bootstrap_runs_setup_from_repository_root(
 ) -> None:
     repo = tmp_path / "dotfiles repo"
     (repo / "home").mkdir(parents=True)
-    (repo / "setup").mkdir()
+    (repo / "scripts").mkdir()
     (repo / ".chezmoiroot").write_text("home\n")
-    (repo / "setup" / "linux.sh").write_text(
+    (repo / "scripts" / "linux.sh").write_text(
         '[[ "$DOTFILES_DIR" == "$FAKE_REPO" ]] || exit 99\n'
         '[[ "$DOTFILES_SKIP_MANAGED_TOOLS" == true ]] || exit 95\n'
         'printf "setup reached repository root\\n"\n'
@@ -260,13 +194,12 @@ def test_bootstrap_runs_setup_from_repository_root(
     binary = tmp_path / ".local" / "bin" / "chezmoi"
     binary.parent.mkdir(parents=True)
     binary.write_text("""#!/usr/bin/env bash
-if [[ "$1" == --source ]]; then
-  [[ "$2" == "$FAKE_REPO" ]] || exit 96
+if [[ "$EXPECT_SOURCE" == yes ]]; then
+  [[ "$1" == --source && "$2" == "$FAKE_REPO" ]] || exit 96
   shift 2
 fi
 case "$1" in
 init) [[ "${*:2}" == "$EXPECTED_INIT" ]] ;;
-source-path) printf '%s/home\\n' "$FAKE_REPO" ;;
 execute-template)
   [[ "$2" == '{{ .chezmoi.workingTree }}' ]] || exit 98
   printf '%s\\n' "$FAKE_REPO"
@@ -282,13 +215,14 @@ esac
         expected_init = f"--use-builtin-git=true --branch {branch} sahandamini"
     script = (
         f"export FAKE_REPO={shlex.quote(str(repo))}\n"
+        f"export EXPECT_SOURCE={'yes' if branch else 'no'}\n"
         f"export EXPECTED_INIT={shlex.quote(expected_init)}\n"
-        f'bash "$DOTFILES_DIR/bootstrap.sh" --yes --skip-managed-tools{flags}'
+        f'bash "$DOTFILES_DIR/scripts/bootstrap.sh" --yes --skip-managed-tools{flags}'
     )
     result = linux(script)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "setup reached repository root" in result.stdout
-    (repo / "setup" / "linux.sh").unlink()
+    (repo / "scripts" / "linux.sh").unlink()
     result = linux(script)
     assert result.returncode != 0
     assert "use --source DIR --branch BRANCH for a fresh clone" in result.stderr
@@ -317,58 +251,11 @@ show_version Docker 2 docker --version
     assert "unexpected bootstrap install" not in result.stdout
 
 
-SIGN_IN = {
-    "gh": ("auth status", "Optional GitHub sign-in: gh auth login --web"),
-    "vercel": ("whoami", "Optional Vercel sign-in: vercel login"),
-    "railway": ("whoami", "Optional Railway sign-in: railway login"),
-    "pulumi": ("whoami", "Optional Pulumi sign-in: pulumi login"),
-}
-
-
-@pytest.mark.parametrize("state", ["absent", "authenticated", "unauthenticated"])
-def test_sign_in_summary_never_installs_or_prompts(
-    linux: Shell, tmp_path: Path, state: str
-) -> None:
-    for tool, (status, _) in SIGN_IN.items():
-        binary = tmp_path / "bin" / tool
-        binary.parent.mkdir(exist_ok=True)
-        binary.write_text(f"""#!/usr/bin/env bash
-[[ $MISE_AUTO_INSTALL == false && $MISE_OFFLINE == true ]] || exit 99
-[[ ! -t 0 ]] || exit 98
-printf '%s %s\\n' {tool} "$*" >> "$HOME/calls"
-case "$*" in
---version) [[ $TOOL_STATE != absent ]] ;;
-'{status}') [[ $TOOL_STATE == authenticated ]] ;;
-*) exit 99 ;;
-esac
-""")
-        binary.chmod(0o755)
-    result = linux(f"""
-export PATH="$HOME/bin:$PATH" TOOL_STATE={state}
-INTERACTIVE=true
-gum_ui() {{ printf 'unexpected prompt\\n'; return 99; }}
-phase_sign_in_notice
-printf '%s\\n' "${{NOTES[@]}}"
-""")
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "unexpected prompt" not in result.stdout
-    for _, note in SIGN_IN.values():
-        assert (note in result.stdout) == (state == "unauthenticated")
-    calls = (tmp_path / "calls").read_text().splitlines()
-    expected: list[str] = []
-    for tool, (status, _) in SIGN_IN.items():
-        expected.append(f"{tool} --version")
-        if state != "absent":
-            expected.append(f"{tool} {status}")
-    assert calls == expected
-
-
 @pytest.mark.parametrize("status", [0, 17])
 def test_live_output_streams_to_tty_and_preserves_logs(
-    linux: Shell, status: int
+    linux_tty: Shell, status: int
 ) -> None:
-    script = f"""
-source "$DOTFILES_DIR/setup/linux.sh"
+    result = linux_tty(f"""
 INTERACTIVE=true
 gum() {{ :; }}
 LOG_FILE="$HOME/transcript.log"
@@ -380,9 +267,7 @@ run 'Live probe' --live bash -c \\
 printf 'completed with %s\\n' "$rc"
 sleep 0.05
 grep -q 'live output' "$LOG_FILE"
-"""
-    command = shlex.quote("bash -Eeuo pipefail -c " + shlex.quote(script))
-    result = linux(f"script -q -e -c {command} /dev/null")
+""")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Live probe..." in result.stdout
     assert "live output" in result.stdout
@@ -391,23 +276,65 @@ grep -q 'live output' "$LOG_FILE"
     assert f"completed with {status}" in result.stdout
 
 
-def test_installed_services(linux: Shell) -> None:
-    result = linux("""
+SERVICES_SET_UP = """
+HOST_SYSTEMD_DIR="$HOME/systemd"
+mkdir -p "$HOST_SYSTEMD_DIR"
 docker() { :; }
+dockerd() { :; }
 tailscale() { :; }
+id() { printf 'tester wheel docker\\n'; }
+systemctl() { [[ $1 == is-enabled && $2 == --quiet ]]; }
+"""
+
+
+def test_installed_services(linux: Shell) -> None:
+    result = linux(
+        SERVICES_SET_UP
+        + """
 mkdir -p "$XDG_CONFIG_HOME/systemd/user"
 touch "$XDG_CONFIG_HOME/systemd/user/t3code.service"
 for step in docker tailscale t3; do
   setup_step_installed "$step"
   setup_step_label "$step"; printf '\n'
 done
-""")
+"""
+    )
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == [
         "Docker",
         "Tailscale",
         "T3 Code",
     ]
+
+
+@pytest.mark.parametrize(
+    ("step", "gap"),
+    [
+        ("docker", "id() { printf 'tester wheel\\n'; }"),
+        ("docker", "systemctl() { [[ $3 != docker ]]; }"),
+        ("tailscale", "systemctl() { [[ $3 != tailscaled ]]; }"),
+        ("tailscale", "tailscale() { [[ $1 != status ]]; }"),
+    ],
+)
+def test_installed_but_unconfigured_services_are_not_ready(
+    linux: Shell, step: str, gap: str
+) -> None:
+    result = linux(
+        SERVICES_SET_UP + gap + f"\nif setup_step_installed {step}; then exit 99; fi"
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_docker_client_without_engine_is_ready(linux: Shell) -> None:
+    result = linux("""
+docker() { :; }
+command() {
+  if [[ "$1" == -v && "$2" == dockerd ]]; then return 1; fi
+  builtin command "$@"
+}
+setup_step_installed docker
+""")
+    assert result.returncode == 0, result.stderr
 
 
 def test_absent_services_and_residual_package_are_not_installed(linux: Shell) -> None:
@@ -523,15 +450,14 @@ managed_tools_status
 
 @pytest.mark.parametrize("skip", ["false", "true"])
 def test_menu_detects_services_and_sets_managed_default(
-    linux: Shell, skip: str
+    linux_tty: Shell, skip: str
 ) -> None:
-    script = f"""
-source "$DOTFILES_DIR/setup/linux.sh"
+    result = linux_tty(f"""
 PROFILE=full
 INTERACTIVE=true
 SKIP_MANAGED_TOOLS={skip}
-docker() {{ :; }}
-tailscale() {{ :; }}
+docker_ready() {{ :; }}
+tailscale_ready() {{ :; }}
 setup_step_version() {{ printf '1.2.3'; }}
 mkdir -p "$XDG_CONFIG_HOME/systemd/user"
 touch "$XDG_CONFIG_HOME/systemd/user/t3code.service"
@@ -554,44 +480,232 @@ else
 fi
 [[ "$selected" != *'Workspaces'* ]]
 [[ "$SKIP_MANAGED_TOOLS" == {skip} ]]
-"""
-    command = shlex.quote("bash -Eeuo pipefail -c " + shlex.quote(script))
-    result = linux(f"script -q -e -c {command} /dev/null")
+""")
     assert result.returncode == 0, result.stdout + result.stderr
     assert re.search(r"✓ Docker\s+1\.2\.3\s+Ready", result.stdout)
     assert re.search(r"✓ T3 Code\s+1\.2\.3\s+Ready", result.stdout)
 
 
-@pytest.mark.parametrize("skip", ["false", "true"])
-def test_menu_selects_all_missing_options(linux: Shell, skip: str) -> None:
-    script = f"""
-source "$DOTFILES_DIR/setup/linux.sh"
+def test_host_detects_systemd(linux: Shell, tmp_path: Path) -> None:
+    assert linux("host_has_systemd").returncode != 0
+    (tmp_path / "no-systemd").mkdir()
+    assert linux("host_has_systemd").returncode == 0
+
+
+@pytest.mark.parametrize(
+    ("requested", "skip", "expected"),
+    [
+        (
+            "",
+            "false",
+            ["Developer tools", "Docker", "Tailscale", "Pitchfork", "T3 Code"],
+        ),
+        ("", "true", ["Docker", "Tailscale", "Pitchfork", "T3 Code"]),
+        ("t3", "false", ["Developer tools", "T3 Code"]),
+        ("docker,t3", "true", ["Docker", "T3 Code"]),
+    ],
+)
+def test_menu_preselects_missing_steps(
+    linux_tty: Shell, tmp_path: Path, requested: str, skip: str, expected: list[str]
+) -> None:
+    result = linux_tty(f"""
 PROFILE=full
 INTERACTIVE=true
+OPTIONAL_STEPS={requested}
 SKIP_MANAGED_TOOLS={skip}
 setup_step_installed() {{ return 1; }}
 gum() {{
-  if [[ "$1" == choose ]]; then
-    printf '%s\\n' "$@" > "$HOME/menu-args"
-  fi
+  printf '%s\\n' "$@" > "$HOME/menu-args"
 }}
 configure_sections
-selected="$(grep -A 1 -- '--selected' "$HOME/menu-args")"
-for label in Docker Tailscale Pitchfork 'T3 Code'; do
-  [[ "$selected" == *"$label"* ]]
-done
-if [[ {skip} == false ]]; then
-  [[ "$selected" == *'Developer tools'* ]]
-else
-  [[ "$selected" != *'Developer tools'* ]]
-fi
-if grep -E 'Service not installed|not configured|Workspaces' "$HOME/menu-args"; then
-  exit 99
-fi
-"""
-    command = shlex.quote("bash -Eeuo pipefail -c " + shlex.quote(script))
-    result = linux(f"script -q -e -c {command} /dev/null")
+""")
     assert result.returncode == 0, result.stdout + result.stderr
+    menu = (tmp_path / "menu-args").read_text()
+    args = menu.splitlines()
+    selected = args[args.index("--selected") + 1]
+    assert [row.split("  ", 1)[0] for row in selected.split(",")] == expected
+    assert not re.search("Service not installed|not configured|Workspaces", menu)
+
+
+@pytest.mark.parametrize(
+    ("release", "expected"),
+    [
+        ("ID=ubuntu\nVERSION_CODENAME=noble\n", "noble"),
+        (
+            "ID=linuxmint\nID_LIKE=ubuntu\nVERSION_CODENAME=wilma\nUBUNTU_CODENAME=noble\n",
+            "noble",
+        ),
+    ],
+)
+def test_docker_repository_uses_the_ubuntu_codename(
+    linux: Shell, tmp_path: Path, release: str, expected: str
+) -> None:
+    os_release = tmp_path / "os-release"
+    os_release.write_text(release)
+    result = linux(f"HOST_OS_RELEASE={shlex.quote(str(os_release))}; ubuntu_codename")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == expected
+
+
+def test_docker_repository_rejects_other_distributions(
+    linux: Shell, tmp_path: Path
+) -> None:
+    os_release = tmp_path / "os-release"
+    os_release.write_text("ID=fedora\nVERSION_CODENAME=\n")
+    result = linux(
+        f'HOST_OS_RELEASE={shlex.quote(str(os_release))}\ncodename="$(ubuntu_codename)"'
+    )
+    assert result.returncode != 0
+    assert "Ubuntu only" in result.stderr
+
+
+ARCH_RELEASE = "ID=arch\n"
+
+
+def fake_host(tmp_path: Path, release: str, *, pacman_databases: bool = True) -> str:
+    """Shell lines that point host facts at a fake os-release and pacman sync dir."""
+    os_release = tmp_path / "os-release"
+    os_release.write_text(release)
+    sync = tmp_path / "pacman-sync"
+    sync.mkdir(exist_ok=True)
+    if pacman_databases:
+        (sync / "core.db").write_text("")
+    return (
+        f"HOST_OS_RELEASE={shlex.quote(str(os_release))}\n"
+        f"HOST_PACMAN_SYNC_DIR={shlex.quote(str(sync))}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("release", "expected"),
+    [
+        ("ID=ubuntu\n", "apt"),
+        ("ID=debian\n", "apt"),
+        ("ID=linuxmint\nID_LIKE=ubuntu\n", "apt"),
+        ('ID=pop\nID_LIKE="ubuntu debian"\n', "apt"),
+        ("ID=arch\n", "pacman"),
+        ("ID=omarchy\nID_LIKE=arch\n", "pacman"),
+        ("ID=endeavouros\nID_LIKE=arch\n", "pacman"),
+    ],
+)
+def test_package_manager_follows_the_distribution_family(
+    linux: Shell, tmp_path: Path, release: str, expected: str
+) -> None:
+    result = linux(fake_host(tmp_path, release) + "host_package_manager")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == expected
+
+
+@pytest.mark.parametrize("release", ["ID=fedora\nID_LIKE=rhel\n", "ID=archy\n"])
+def test_unsupported_distribution_fails_before_setup(
+    linux: Shell, tmp_path: Path, release: str
+) -> None:
+    result = linux(
+        fake_host(tmp_path, release)
+        + "phase_gum() { printf 'unexpected install\\n'; }\nmain"
+    )
+    assert result.returncode != 0
+    assert "unsupported Linux distribution" in result.stderr
+    assert "unexpected install" not in result.stdout
+
+
+ARCH_STUBS = """
+need_sudo() { :; }
+run() { printf 'RAN: %s\\n' "$*"; }
+run_task() { run "$@"; }
+show_version() { :; }
+"""
+
+
+def test_arch_base_packages_install_without_a_partial_upgrade(
+    linux: Shell, tmp_path: Path
+) -> None:
+    result = linux(fake_host(tmp_path, ARCH_RELEASE) + ARCH_STUBS + "phase_packages")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines() == [
+        "RAN: Installing base packages --sudo pacman -S --needed --noconfirm "
+        "xz unzip zsh curl ca-certificates libcap procps-ng"
+    ]
+
+
+def test_arch_without_package_databases_asks_for_an_upgrade(
+    linux: Shell, tmp_path: Path
+) -> None:
+    result = linux(
+        fake_host(tmp_path, ARCH_RELEASE, pacman_databases=False)
+        + ARCH_STUBS
+        + "phase_packages"
+    )
+    assert result.returncode != 0
+    assert "RAN:" not in result.stdout
+    assert "sudo pacman -Syu" in result.stderr
+
+
+def test_arch_git_comes_from_pacman(linux: Shell, tmp_path: Path) -> None:
+    result = linux(
+        fake_host(tmp_path, ARCH_RELEASE)
+        + ARCH_STUBS
+        + """
+git_at_least() { [[ -e "$HOME/git-installed" ]]; }
+run() { printf 'RAN: %s\\n' "$*"; touch "$HOME/git-installed"; }
+phase_git
+"""
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "RAN: Installing Git --sudo pacman -S --needed --noconfirm git" in (
+        result.stdout
+    )
+    assert "ppa" not in result.stdout
+
+
+def test_arch_docker_comes_from_pacman(linux: Shell, tmp_path: Path) -> None:
+    result = linux(
+        fake_host(tmp_path, ARCH_RELEASE)
+        + ARCH_STUBS
+        + """
+docker_installed() { return 1; }
+docker_engine_installed() { return 1; }
+phase_docker
+"""
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines()[0] == (
+        "RAN: Installing Docker --sudo pacman -S --needed --noconfirm "
+        "docker docker-buildx docker-compose"
+    )
+    assert "download.docker.com" not in result.stdout
+
+
+def test_arch_tailscale_comes_from_pacman(linux: Shell, tmp_path: Path) -> None:
+    result = linux(
+        fake_host(tmp_path, ARCH_RELEASE)
+        + ARCH_STUBS
+        + """
+host_has_systemd() { return 0; }
+tailscale_installed() { return 1; }
+root_plain() { return 0; }
+run_script() { printf 'SCRIPT: %s\\n' "$2"; }
+phase_tailscale
+"""
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines()[0] == (
+        "RAN: Installing Tailscale --sudo pacman -S --needed --noconfirm tailscale"
+    )
+    assert "SCRIPT:" not in result.stdout
+
+
+def test_docker_client_only_skips_engine_setup(linux: Shell) -> None:
+    result = linux("""
+docker_installed() { return 0; }
+docker_engine_installed() { return 1; }
+docker() { printf 'Docker version 29.8.2, build abc\\n'; }
+run_task() { printf 'RAN: %s\\n' "$1"; }
+phase_docker
+""")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "RAN:" not in result.stdout
+    assert "docker client only" in result.stdout
 
 
 def test_full_debug_skip_applies_dotfiles_and_blocks_auto_install(linux: Shell) -> None:
@@ -599,7 +713,7 @@ def test_full_debug_skip_applies_dotfiles_and_blocks_auto_install(linux: Shell) 
 PROFILE=full
 SKIP_MANAGED_TOOLS=true
 phase_gum() { :; }
-phase_apt() { :; }
+phase_packages() { :; }
 phase_git() { :; }
 phase_mise() { :; }
 phase_sign_in_notice() { :; }
@@ -626,7 +740,6 @@ SKIP_MANAGED_TOOLS=true
 run() { printf '%s\n' "$*"; }
 run_task() { :; }
 root_plain() { return 1; }
-write_t3_settings() { :; }
 mise() { printf '/tools/node/bin/node\n'; }
 mkdir -p "$HOME/.local/state/pitchfork/proxy"
 touch "$HOME/.local/state/pitchfork/proxy/ca.pem"
@@ -635,7 +748,7 @@ phase_t3
 """)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "--live mise install pitchfork" in result.stdout
-    assert "--live mise install node npm:@opencode/cli jq" in result.stdout
+    assert "--live mise install node jq" in result.stdout
 
 
 def test_debug_runner_forwards_managed_skip(linux: Shell, tmp_path: Path) -> None:
@@ -644,7 +757,10 @@ def test_debug_runner_forwards_managed_skip(linux: Shell, tmp_path: Path) -> Non
     binary.write_text("""#!/usr/bin/env bash
 case "$1" in
 info) exit 0 ;;
-build) printf 'debug-image\n' ;;
+build)
+  [[ -f "$3/Dockerfile" ]] || exit 98
+  printf 'debug-image\n'
+  ;;
 run) printf '<%s>\n' "$@" ;;
 *) exit 99 ;;
 esac
@@ -653,14 +769,277 @@ esac
     result = linux(
         f"export PATH={shlex.quote(str(binary.parent))}:$PATH\n"
         "export TERM=xterm-256color COLORTERM=truecolor\n"
-        'bash "$DOTFILES_DIR/scripts/debug-linux.sh" '
+        'bash "$DOTFILES_DIR/tests/debug/linux.sh" '
         "--skip-managed-tools --yes --no-shell"
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    for path in (".chezmoiroot", "home", "scripts", "mise-global"):
+        assert f"<{ROOT}/{path}:/source/{path}:ro>" in result.stdout
     assert "<DOTFILES_SKIP_MANAGED_TOOLS=true>" in result.stdout
     assert "<DOTFILES_PROFILE=full>" in result.stdout
     assert "<TERM=xterm-256color>" in result.stdout
     assert "<COLORTERM=truecolor>" in result.stdout
+
+
+@pytest.fixture
+def age_key(tmp_path: Path) -> Path:
+    key = tmp_path / "key.txt"
+    subprocess.run(["chezmoi", "age-keygen", "--output", str(key)], check=True)
+    return key
+
+
+def run_age_setup(
+    tmp_path: Path,
+    key: Path | None = None,
+    *,
+    config: str | None = None,
+    encrypted: bool = True,
+    xdg: Path | None = None,
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    home = tmp_path / "home"
+    source = tmp_path / "source"
+    source.mkdir(exist_ok=True)
+    if encrypted:
+        (source / "encrypted_token.age").write_text("ciphertext")
+    chezmoi_dir = (xdg or home / ".config") / "chezmoi"
+    if config is not None:
+        chezmoi_dir.mkdir(parents=True)
+        (chezmoi_dir / "chezmoi.toml").write_text(config)
+    result = subprocess.run(
+        ["bash", "-ec", "source scripts/common.sh; ensure_age_identity"],
+        cwd=ROOT,
+        env={
+            **os.environ,
+            "HOME": str(home),
+            "XDG_CONFIG_HOME": str(xdg or ""),
+            "DOTFILES_DIR": str(source),
+            "DOTFILES_ASSUME_YES": "true",
+            "DOTFILES_AGE_KEY_FILE": str(key or ""),
+        },
+        text=True,
+        capture_output=True,
+    )
+    return result, chezmoi_dir
+
+
+def test_age_key_file_configures_encryption(tmp_path: Path, age_key: Path) -> None:
+    result, chezmoi_dir = run_age_setup(tmp_path, age_key)
+    assert result.returncode == 0, result.stderr
+    assert (chezmoi_dir / "age-key.txt").stat().st_mode & 0o777 == 0o600
+    config = tomllib.loads((chezmoi_dir / "chezmoi.toml").read_text())
+    assert config["encryption"] == "age"
+    assert config["age"]["recipient"].startswith("age1")
+    assert "skipped" not in result.stderr
+
+
+def test_missing_age_key_skips_with_hint(tmp_path: Path) -> None:
+    result, chezmoi_dir = run_age_setup(tmp_path)
+    assert result.returncode == 0
+    assert "Encrypted credentials skipped" in result.stderr
+    assert not (chezmoi_dir / "chezmoi.toml").exists()
+
+
+def test_existing_config_is_not_overwritten(tmp_path: Path, age_key: Path) -> None:
+    result, chezmoi_dir = run_age_setup(tmp_path, age_key, config="[data]\n")
+    assert result.returncode == 0
+    assert (chezmoi_dir / "chezmoi.toml").read_text() == "[data]\n"
+    assert 'encryption = "age"' in result.stderr
+
+
+def test_age_setup_ignores_repos_without_encrypted_files(
+    tmp_path: Path, age_key: Path
+) -> None:
+    result, chezmoi_dir = run_age_setup(tmp_path, age_key, encrypted=False)
+    assert result.returncode == 0
+    assert result.stderr == ""
+    assert not chezmoi_dir.exists()
+
+
+def test_invalid_age_key_file_is_rejected_and_replaceable(
+    tmp_path: Path, age_key: Path
+) -> None:
+    bad = tmp_path / "bad.txt"
+    bad.write_text("not a key\n")
+    first, chezmoi_dir = run_age_setup(tmp_path, bad)
+    assert first.returncode == 0
+    assert "Age key is invalid" in first.stderr
+    assert not (chezmoi_dir / "age-key.txt").exists()
+    second, _ = run_age_setup(tmp_path, age_key)
+    assert second.returncode == 0, second.stderr
+    assert (chezmoi_dir / "chezmoi.toml").exists()
+
+
+def test_age_config_follows_xdg_config_home(tmp_path: Path, age_key: Path) -> None:
+    xdg = tmp_path / "xdg"
+    result, _ = run_age_setup(tmp_path, age_key, xdg=xdg)
+    assert result.returncode == 0, result.stderr
+    assert (xdg / "chezmoi/chezmoi.toml").exists()
+
+
+def test_non_age_encryption_config_is_reported(tmp_path: Path, age_key: Path) -> None:
+    result, _ = run_age_setup(tmp_path, age_key, config='encryption = "gpg"\n')
+    assert result.returncode == 0
+    assert 'encryption = "age"' in result.stderr
+
+
+@pytest.mark.parametrize("supported", [True, False])
+def test_t3_browser_setup_preserves_user_runtime_under_sudo(
+    linux: Shell, supported: bool
+) -> None:
+    result = linux(f"""
+setup_step_version() {{ printf '0.1.1-fork.37\\n'; }}
+runtime="$HOME/.t3/runtime/versions/0.1.1-fork.37/t3"
+mkdir -p "$(dirname "$runtime")"
+cat > "$runtime" <<'SCRIPT'
+#!/bin/sh
+[ "$*" = 'browser setup --help' ] || exit 99
+exit {0 if supported else 1}
+SCRIPT
+chmod +x "$runtime"
+run_task() {{ printf '<%s>\\n' "$@"; }}
+setup_t3_browser
+""")
+    assert result.returncode == 0, result.stdout + result.stderr
+    if supported:
+        assert "<--sudo>" in result.stdout
+        assert "<T3CODE_HOME=" in result.stdout
+        assert "/.t3/runtime/versions/0.1.1-fork.37/t3>" in result.stdout
+        assert "<browser>\n<setup>\n<--base-dir>" in result.stdout
+        assert "/root/.t3" not in result.stdout
+    else:
+        assert "upgrade T3" in result.stdout
+        assert "<--sudo>" not in result.stdout
+
+
+def test_t3_browser_setup_reports_provisioning_failure(linux: Shell) -> None:
+    result = linux("""
+setup_step_version() { printf '0.1.1-fork.37\\n'; }
+runtime="$HOME/.t3/runtime/versions/0.1.1-fork.37/t3"
+mkdir -p "$(dirname "$runtime")"
+printf '#!/bin/sh\\nexit 0\\n' > "$runtime"
+chmod +x "$runtime"
+run_task() { return 17; }
+setup_t3_browser
+""")
+    assert result.returncode == 17, result.stdout + result.stderr
+
+
+SHELL_STUBS = r"""
+HOST_SYSTEMD_DIR="$HOME/systemd"
+mkdir -p "$HOST_SYSTEMD_DIR"
+zsh() { :; }
+command() {
+  if [[ "$1" == -v && "$2" == zsh ]]; then printf '/usr/bin/zsh\n'; return; fi
+  builtin command "$@"
+}
+getent() { printf 'tester:x:1000:1000::/home/tester:/usr/bin/zsh\n'; }
+"""
+
+
+@pytest.mark.parametrize(
+    ("manager", "expected"),
+    [
+        ("printf 'PATH=/usr/bin\\nSHELL=/usr/bin/bash\\n'", "SHELL=/usr/bin/zsh"),
+        ("printf 'SHELL=/usr/bin/zsh\\n'", ""),
+        ("return 1", ""),
+    ],
+)
+@pytest.mark.skipif(not Path("/usr/bin/zsh").exists(), reason="needs /usr/bin/zsh")
+def test_login_shell_updates_a_stale_user_manager(
+    linux: Shell, manager: str, expected: str
+) -> None:
+    result = linux(
+        SHELL_STUBS
+        + f"""
+systemctl() {{
+  [[ $1 == --user ]] || return 1
+  case $2 in
+  show-environment) {manager} ;;
+  set-environment) printf '%s' "$3" > "$HOME/manager-shell" ;;
+  esac
+}}
+phase_shell > /dev/null
+cat "$HOME/manager-shell" 2> /dev/null || true
+"""
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == expected
+
+
+SIGN_IN = {
+    "gh": ("auth status", "Optional GitHub sign-in: gh auth login --web"),
+    "vercel": ("whoami", "Optional Vercel sign-in: vercel login"),
+    "railway": ("whoami", "Optional Railway sign-in: railway login"),
+    "pulumi": ("whoami", "Optional Pulumi sign-in: pulumi login"),
+}
+
+
+def skills_hook() -> str:
+    template = (ROOT / "home/run_after_link-claude-skills.sh.tmpl").read_text()
+    hook = template.removeprefix('{{ if ne .chezmoi.os "windows" -}}\n')
+    hook = hook.removesuffix("{{ end -}}\n")
+    assert "{{" not in hook
+    return hook
+
+
+WSL_CONFS = [
+    None,
+    "[boot]\nsystemd=true\n",
+    "[interop]\nenabled=true\n",
+    (
+        "# keep me\n[interop]\nappendWindowsPath = true\nenabled=true\n"
+        "[boot]\nsystemd=true\n"
+    ),
+    "[interop]\nappendWindowsPath=falsehood\n",
+    "[boot]\nappendWindowsPath=false\n",
+]
+
+
+def git_config(path: Path, *args: str) -> list[str]:
+    result = subprocess.run(
+        ["git", "config", "-f", str(path), *args],
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.split()
+
+
+@pytest.mark.parametrize("state", ["absent", "authenticated", "unauthenticated"])
+def test_sign_in_summary_never_installs_or_prompts(
+    linux: Shell, tmp_path: Path, state: str
+) -> None:
+    for tool, (status, _) in SIGN_IN.items():
+        binary = tmp_path / "bin" / tool
+        binary.parent.mkdir(exist_ok=True)
+        binary.write_text(f"""#!/usr/bin/env bash
+[[ $MISE_AUTO_INSTALL == false && $MISE_OFFLINE == true ]] || exit 99
+[[ ! -t 0 ]] || exit 98
+printf '%s %s\\n' {tool} "$*" >> "$HOME/calls"
+case "$*" in
+--version) [[ $TOOL_STATE != absent ]] ;;
+'{status}') [[ $TOOL_STATE == authenticated ]] ;;
+*) exit 99 ;;
+esac
+""")
+        binary.chmod(0o755)
+    result = linux(f"""
+export PATH="$HOME/bin:$PATH" TOOL_STATE={state}
+INTERACTIVE=true
+gum_ui() {{ printf 'unexpected prompt\\n'; return 99; }}
+phase_sign_in_notice
+printf '%s\\n' "${{NOTES[@]}}"
+""")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "unexpected prompt" not in result.stdout
+    for _, note in SIGN_IN.values():
+        assert (note in result.stdout) == (state == "unauthenticated")
+    calls = (tmp_path / "calls").read_text().splitlines()
+    expected: list[str] = []
+    for tool, (status, _) in SIGN_IN.items():
+        expected.append(f"{tool} --version")
+        if state != "absent":
+            expected.append(f"{tool} {status}")
+    assert calls == expected
 
 
 @pytest.mark.skipif(not Path("/usr/bin/zsh").exists(), reason="needs /usr/bin/zsh")
@@ -691,91 +1070,6 @@ def test_stale_vite_plus_plugin_link_is_removed(linux: Shell, tmp_path: Path) ->
     assert (plugins / "nix").is_dir()
 
 
-T3_SETTINGS = ".t3/userdata/settings.json"
-NEEDS_JQ = pytest.mark.skipif(not Path("/usr/bin/jq").exists(), reason="needs jq")
-
-
-@NEEDS_JQ
-def test_t3_settings_use_the_opencode_shim(linux: Shell, tmp_path: Path) -> None:
-    shim = tmp_path / ".local/share/mise/shims/opencode"
-    settings = tmp_path / T3_SETTINGS
-    result = linux("""
-run_task() { shift; "$@"; }
-b="$(t3_opencode_shim)"
-t3_settings_current "$b" "$HOME/.t3/userdata/settings.json" && exit 99
-write_t3_settings "$b" "$HOME/.t3/userdata/settings.json"
-t3_settings_current "$b" "$HOME/.t3/userdata/settings.json"
-""")
-    assert result.returncode == 0, result.stdout + result.stderr
-    data = json.loads(settings.read_text())
-    assert data == {
-        "providerInstances": {
-            "opencode": {
-                "driver": "opencode",
-                "enabled": True,
-                "config": {"binaryPath": str(shim)},
-            }
-        }
-    }
-
-
-@NEEDS_JQ
-def test_t3_settings_repair_keeps_other_settings(linux: Shell, tmp_path: Path) -> None:
-    settings = tmp_path / T3_SETTINGS
-    settings.parent.mkdir(parents=True)
-    stale = tmp_path / ".local/share/mise/installs/opencode/1.18.34/opencode"
-    settings.write_text(
-        json.dumps(
-            {
-                "theme": "dark",
-                "providerInstances": {
-                    "opencode": {
-                        "driver": "opencode",
-                        "enabled": False,
-                        "config": {"binaryPath": str(stale), "extra": 1},
-                    },
-                    "codex": {"enabled": True},
-                },
-            }
-        )
-    )
-    result = linux("""
-run_task() { shift; "$@"; }
-write_t3_settings "$(t3_opencode_shim)" "$HOME/.t3/userdata/settings.json"
-""")
-    assert result.returncode == 0, result.stdout + result.stderr
-    data = json.loads(settings.read_text())
-    assert data["providerInstances"]["opencode"] == {
-        "driver": "opencode",
-        "enabled": False,
-        "config": {
-            "binaryPath": str(tmp_path / ".local/share/mise/shims/opencode"),
-            "extra": 1,
-        },
-    }
-    assert data["theme"] == "dark"
-    assert data["providerInstances"]["codex"] == {"enabled": True}
-
-
-@NEEDS_JQ
-def test_t3_settings_drop_the_old_providers_key(linux: Shell, tmp_path: Path) -> None:
-    settings = tmp_path / T3_SETTINGS
-    settings.parent.mkdir(parents=True)
-    old = {"opencode": {"enabled": False, "binaryPath": "/old/opencode"}}
-    settings.write_text(json.dumps({"providers": old}))
-    result = linux("""
-run_task() { shift; "$@"; }
-b="$(t3_opencode_shim)"
-t3_settings_current "$b" "$HOME/.t3/userdata/settings.json" && exit 99
-write_t3_settings "$b" "$HOME/.t3/userdata/settings.json"
-t3_settings_current "$b" "$HOME/.t3/userdata/settings.json"
-""")
-    assert result.returncode == 0, result.stdout + result.stderr
-    data = json.loads(settings.read_text())
-    assert "providers" not in data
-    assert data["providerInstances"]["opencode"]["enabled"] is False
-
-
 @pytest.mark.parametrize(
     ("service", "version", "installs", "notes"),
     [
@@ -790,8 +1084,6 @@ def test_t3_installs_latest_only_when_missing_or_broken(
     result = linux(f"""
 host_has_systemd() {{ return 0; }}
 run_task() {{ printf '%s\n' "$*"; }}
-write_t3_settings() {{ printf 'settings %s\n' "$1"; }}
-t3_settings_current() {{ return 1; }}
 t3_service_installed() {{ {service}; }}
 setup_step_version() {{ printf '%s' '{version}'; }}
 mise() {{ printf '/tools/node/bin/node\n'; }}
@@ -800,8 +1092,6 @@ printf 'notes=%s\n' "${{#NOTES[@]}}"
 """)
     assert result.returncode == 0, result.stdout + result.stderr
     assert ("npx --yes t3@latest service install" in result.stdout) is installs
-    assert "settings " in result.stdout
-    assert "/shims/opencode" in result.stdout
     assert f"notes={notes}" in result.stdout
 
 
@@ -821,7 +1111,7 @@ def test_caddy_prompts_for_missing_porkbun_keys(
     linux: Shell, tmp_path: Path, interactive: bool
 ) -> None:
     script = f"""
-source "$DOTFILES_DIR/setup/linux.sh"
+source "$DOTFILES_DIR/scripts/linux.sh"
 host_is_lima() {{ return 0; }}
 host_has_systemd() {{ return 0; }}
 INTERACTIVE={"true" if interactive else "false"}
@@ -878,7 +1168,7 @@ def test_menu_offers_caddy_only_on_lima(
     linux: Shell, tmp_path: Path, lima: bool
 ) -> None:
     script = f"""
-source "$DOTFILES_DIR/setup/linux.sh"
+source "$DOTFILES_DIR/scripts/linux.sh"
 PROFILE=full
 INTERACTIVE=true
 host_is_lima() {{ {"return 0" if lima else "return 1"}; }}
@@ -901,7 +1191,7 @@ configure_sections
 def test_caddy_is_a_valid_optional_step(linux: Shell, tmp_path: Path) -> None:
     (tmp_path / "no-lima-guestagent").touch(mode=0o755)
     result = linux(
-        'bash "$DOTFILES_DIR/bootstrap.sh" --dry-run --yes --with caddy,t3\n'
+        'bash "$DOTFILES_DIR/scripts/bootstrap.sh" --dry-run --yes --with caddy,t3\n'
         "PROFILE=full\nOPTIONAL_STEPS=caddy\nvalidate_optional_steps\nconfigure_sections\n"
         'printf "%s\\n" "${SECTIONS[@]}"'
     )
@@ -914,14 +1204,6 @@ def test_caddy_step_is_rejected_outside_lima(linux: Shell) -> None:
     result = linux("PROFILE=full\nOPTIONAL_STEPS=caddy\nvalidate_optional_steps")
     assert result.returncode != 0
     assert "not available on this host: caddy" in result.stderr
-
-
-def skills_hook() -> str:
-    template = (ROOT / "home/run_after_link-claude-skills.sh.tmpl").read_text()
-    hook = template.removeprefix('{{ if ne .chezmoi.os "windows" -}}\n')
-    hook = hook.removesuffix("{{ end -}}\n")
-    assert "{{" not in hook
-    return hook
 
 
 def test_claude_skills_link_each_nested_skill(tmp_path: Path) -> None:
@@ -984,19 +1266,6 @@ def test_claude_skills_hook_shellcheck() -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-WSL_CONFS = [
-    None,
-    "[boot]\nsystemd=true\n",
-    "[interop]\nenabled=true\n",
-    (
-        "# keep me\n[interop]\nappendWindowsPath = true\nenabled=true\n"
-        "[boot]\nsystemd=true\n"
-    ),
-    "[interop]\nappendWindowsPath=falsehood\n",
-    "[boot]\nappendWindowsPath=false\n",
-]
-
-
 @pytest.mark.parametrize(
     ("version", "wsl"),
     [
@@ -1017,12 +1286,6 @@ def test_host_detects_lima(linux: Shell, tmp_path: Path) -> None:
     agent = tmp_path / "no-lima-guestagent"
     agent.touch(mode=0o755)
     assert linux("host_is_lima").returncode == 0
-
-
-def test_host_detects_systemd(linux: Shell, tmp_path: Path) -> None:
-    assert linux("host_has_systemd").returncode != 0
-    (tmp_path / "no-systemd").mkdir()
-    assert linux("host_has_systemd").returncode == 0
 
 
 @pytest.mark.parametrize(
@@ -1048,34 +1311,9 @@ def test_default_selection_follows_host_and_request(
     assert (result.returncode == 0) is selected
 
 
-def test_menu_preselects_only_the_requested_steps(linux: Shell) -> None:
-    script = """
-source "$DOTFILES_DIR/setup/linux.sh"
-PROFILE=full
-INTERACTIVE=true
-OPTIONAL_STEPS=t3
-setup_step_installed() { return 1; }
-gum() {
-  if [[ "$1" == choose ]]; then
-    printf '%s\\n' "$@" > "$HOME/menu-args"
-  fi
-}
-configure_sections
-selected="$(grep -A 1 -- '--selected' "$HOME/menu-args")"
-[[ "$selected" == *'T3 Code'* ]]
-[[ "$selected" == *'Developer tools'* ]]
-for label in Docker Tailscale Pitchfork; do
-  [[ "$selected" != *"$label"* ]]
-done
-"""
-    command = shlex.quote("bash -Eeuo pipefail -c " + shlex.quote(script))
-    result = linux(f"script -q -e -c {command} /dev/null")
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
 def test_menu_does_not_preselect_docker_on_wsl(linux: Shell) -> None:
     script = """
-source "$DOTFILES_DIR/setup/linux.sh"
+source "$DOTFILES_DIR/scripts/linux.sh"
 PROFILE=full
 INTERACTIVE=true
 host_is_wsl() { return 0; }
@@ -1096,61 +1334,6 @@ done
     command = shlex.quote("bash -Eeuo pipefail -c " + shlex.quote(script))
     result = linux(f"script -q -e -c {command} /dev/null")
     assert result.returncode == 0, result.stdout + result.stderr
-
-
-def test_docker_desktop_link_counts_as_installed(linux: Shell, tmp_path: Path) -> None:
-    result = linux(f"""
-command() {{
-  if [[ "$1" == -v && "$2" == docker ]]; then return 1; fi
-  builtin command "$@"
-}}
-DOCKER_CLIENT_LINK={shlex.quote(str(tmp_path / "docker"))}
-if docker_installed; then exit 99; fi
-ln -s /nonexistent/docker "$DOCKER_CLIENT_LINK"
-docker_installed
-""")
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
-@pytest.mark.parametrize(
-    ("release", "expected"),
-    [
-        ("ID=ubuntu\nVERSION_CODENAME=noble\n", "noble"),
-        (
-            "ID=linuxmint\nID_LIKE=ubuntu\nVERSION_CODENAME=wilma\nUBUNTU_CODENAME=noble\n",
-            "noble",
-        ),
-    ],
-)
-def test_docker_repository_uses_the_ubuntu_codename(
-    linux: Shell, tmp_path: Path, release: str, expected: str
-) -> None:
-    os_release = tmp_path / "os-release"
-    os_release.write_text(release)
-    result = linux(f"HOST_OS_RELEASE={shlex.quote(str(os_release))}; ubuntu_codename")
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout == expected
-
-
-def test_docker_repository_rejects_other_distributions(
-    linux: Shell, tmp_path: Path
-) -> None:
-    os_release = tmp_path / "os-release"
-    os_release.write_text("ID=fedora\nVERSION_CODENAME=\n")
-    result = linux(
-        f'HOST_OS_RELEASE={shlex.quote(str(os_release))}\ncodename="$(ubuntu_codename)"'
-    )
-    assert result.returncode != 0
-    assert "Ubuntu only" in result.stderr
-
-
-def git_config(path: Path, *args: str) -> list[str]:
-    result = subprocess.run(
-        ["git", "config", "-f", str(path), *args],
-        capture_output=True,
-        text=True,
-    )
-    return result.stdout.split()
 
 
 @pytest.mark.parametrize("conf", WSL_CONFS)
@@ -1214,143 +1397,15 @@ setup_step_default_selected wsl_interop wsl_interop
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_docker_client_only_skips_engine_setup(linux: Shell) -> None:
-    result = linux("""
-docker_installed() { return 0; }
-docker_engine_installed() { return 1; }
-docker() { printf 'Docker version 29.8.2, build abc\\n'; }
-run_task() { printf 'RAN: %s\\n' "$1"; }
-phase_docker
+def test_docker_desktop_link_counts_as_installed(linux: Shell, tmp_path: Path) -> None:
+    result = linux(f"""
+command() {{
+  if [[ "$1" == -v && "$2" == docker ]]; then return 1; fi
+  builtin command "$@"
+}}
+DOCKER_CLIENT_LINK={shlex.quote(str(tmp_path / "docker"))}
+if docker_installed; then exit 99; fi
+ln -s /nonexistent/docker "$DOCKER_CLIENT_LINK"
+docker_installed
 """)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "RAN:" not in result.stdout
-    assert "docker client only" in result.stdout
-
-
-def run_age_setup(
-    tmp_path: Path, *, key_file: bool, config: str | None = None, encrypted: bool = True
-) -> tuple[subprocess.CompletedProcess[str], Path]:
-    home = tmp_path / "home"
-    source = tmp_path / "source"
-    home.mkdir()
-    source.mkdir()
-    if encrypted:
-        (source / "encrypted_token.age").write_text("ciphertext")
-    env = {
-        **{k: v for k, v in os.environ.items() if k != "XDG_CONFIG_HOME"},
-        "HOME": str(home),
-        "DOTFILES_DIR": str(source),
-        "DOTFILES_ASSUME_YES": "true",
-    }
-    if config is not None:
-        (home / ".config/chezmoi").mkdir(parents=True)
-        (home / ".config/chezmoi/chezmoi.toml").write_text(config)
-    if key_file:
-        key = tmp_path / "key.txt"
-        subprocess.run(
-            ["chezmoi", "age-keygen", "--output", str(key)], check=True, env=env
-        )
-        env["DOTFILES_AGE_KEY_FILE"] = str(key)
-    result = subprocess.run(
-        ["bash", "-c", f'source "{ROOT}/setup/common.sh"; ensure_age_identity'],
-        env=env,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    return result, home / ".config/chezmoi"
-
-
-def test_age_key_file_configures_encryption(tmp_path: Path) -> None:
-    result, chezmoi_dir = run_age_setup(tmp_path, key_file=True)
-    assert result.returncode == 0, result.stderr
-    assert (chezmoi_dir / "age-key.txt").stat().st_mode & 0o777 == 0o600
-    config = tomllib.loads((chezmoi_dir / "chezmoi.toml").read_text())
-    assert config["encryption"] == "age"
-    assert config["age"]["recipient"].startswith("age1")
-    assert "skipped" not in result.stderr
-
-
-def test_missing_age_key_skips_with_hint(tmp_path: Path) -> None:
-    result, chezmoi_dir = run_age_setup(tmp_path, key_file=False)
-    assert result.returncode == 0
-    assert "Encrypted credentials skipped" in result.stderr
-    assert not (chezmoi_dir / "chezmoi.toml").exists()
-
-
-def test_existing_config_is_not_overwritten(tmp_path: Path) -> None:
-    result, chezmoi_dir = run_age_setup(tmp_path, key_file=True, config="[data]\n")
-    assert result.returncode == 0
-    assert (chezmoi_dir / "chezmoi.toml").read_text() == "[data]\n"
-    assert 'encryption = "age"' in result.stderr
-
-
-def test_age_setup_ignores_repos_without_encrypted_files(tmp_path: Path) -> None:
-    result, chezmoi_dir = run_age_setup(tmp_path, key_file=True, encrypted=False)
-    assert result.returncode == 0
-    assert result.stderr == ""
-    assert not chezmoi_dir.exists()
-
-
-def test_invalid_age_key_file_is_rejected_and_replaceable(tmp_path: Path) -> None:
-    bad = tmp_path / "bad.txt"
-    bad.write_text("not a key\n")
-    source = tmp_path / "source"
-    source.mkdir()
-    (source / "x.age").write_text("c")
-    chezmoi_dir = tmp_path / "home/.config/chezmoi"
-    env = {
-        **{k: v for k, v in os.environ.items() if k != "XDG_CONFIG_HOME"},
-        "HOME": str(tmp_path / "home"),
-        "DOTFILES_DIR": str(source),
-        "DOTFILES_ASSUME_YES": "true",
-        "DOTFILES_AGE_KEY_FILE": str(bad),
-    }
-    run = lambda: subprocess.run(  # noqa: E731
-        ["bash", "-c", f'source "{ROOT}/setup/common.sh"; ensure_age_identity'],
-        env=env,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    first = run()
-    assert first.returncode == 0
-    assert "Age key is invalid" in first.stderr
-    assert not (chezmoi_dir / "age-key.txt").exists()
-    good = tmp_path / "good.txt"
-    subprocess.run(
-        ["chezmoi", "age-keygen", "--output", str(good)], check=True, env=env
-    )
-    env["DOTFILES_AGE_KEY_FILE"] = str(good)
-    assert run().returncode == 0
-    assert (chezmoi_dir / "chezmoi.toml").exists()
-
-
-def test_age_config_follows_xdg_config_home(tmp_path: Path) -> None:
-    xdg = tmp_path / "xdg"
-    key = tmp_path / "key.txt"
-    source = tmp_path / "source"
-    source.mkdir()
-    (source / "x.age").write_text("c")
-    subprocess.run(["chezmoi", "age-keygen", "--output", str(key)], check=True)
-    result = subprocess.run(
-        ["bash", "-c", f'source "{ROOT}/setup/common.sh"; ensure_age_identity'],
-        env={
-            **os.environ,
-            "HOME": str(tmp_path / "home"),
-            "XDG_CONFIG_HOME": str(xdg),
-            "DOTFILES_DIR": str(source),
-            "DOTFILES_AGE_KEY_FILE": str(key),
-        },
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    assert (xdg / "chezmoi/chezmoi.toml").exists()
-
-
-def test_non_age_encryption_config_is_reported(tmp_path: Path) -> None:
-    result, _ = run_age_setup(tmp_path, key_file=True, config='encryption = "gpg"\n')
-    assert result.returncode == 0
-    assert 'encryption = "age"' in result.stderr

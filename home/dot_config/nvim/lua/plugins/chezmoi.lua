@@ -7,9 +7,14 @@ return { -- Treat chezmoi source files as their resolved targets, with template 
     if ok and vim.v.shell_error == 0 and out ~= '' then vim.g['chezmoi#source_dir_path'] = vim.fn.trim(out) end
   end,
   config = function()
-    local worktrees = vim.fn.expand '~/.herdr/workspaces/dotfiles/*'
+    -- Worktrees of this repo, named after the repo folder: ~/.worktrees (wt and T3) and T3's old default.
+    local pattern = {}
+    for _, root in ipairs { '~/.worktrees/chezmoi', '~/.worktrees/dotfiles', '~/.t3/worktrees/chezmoi', '~/.t3/worktrees/dotfiles' } do
+      local worktrees = vim.fn.expand(root) .. '/*'
+      vim.list_extend(pattern, { worktrees .. '/*', worktrees .. '/*/*', worktrees .. '/*/**' })
+    end
     vim.api.nvim_create_autocmd({ 'BufRead', 'BufNewFile' }, {
-      pattern = { worktrees .. '/*', worktrees .. '/*/*', worktrees .. '/*/**' },
+      pattern = pattern,
       callback = function() vim.fn['chezmoi#filetype#handle_chezmoi_filetype']() end,
     })
   end,

@@ -4,7 +4,7 @@
 set -Eeuo pipefail
 
 repo='{{ includeTemplate "checkout-root" .chezmoi.workingTree }}'
-lockfile="$repo/nvim/lazy-lock.json"
+lockfile="$repo/nvim/nvim-pack-lock.json"
 nvim_bin="$HOME/.local/share/mise/shims/nvim"
 t3_state="$HOME/.t3/runtime/service-state.json"
 
@@ -28,9 +28,13 @@ if [[ -f $t3_state ]]; then
   t3 update --yes
 fi
 
+nvim_lua() {
+  "$nvim_bin" --headless "+lua $1" +qa
+}
+
 # Headless nvim exits 0 even when a plugin fails, so read its output.
 nvim_errors() {
-  "$nvim_bin" --headless '+Lazy! load all' +qa 2>&1 | grep -E 'Error|E[0-9]+:' || true
+  "$nvim_bin" --headless +qa 2>&1 | grep -E 'Error|E[0-9]+:' || true
 }
 
 if [[ -x $nvim_bin && -f $lockfile ]]; then
@@ -38,15 +42,17 @@ if [[ -x $nvim_bin && -f $lockfile ]]; then
   previous="$(mktemp)"
   trap 'rm -f -- "$previous"' EXIT
   cp -- "$lockfile" "$previous"
-  "$nvim_bin" --headless '+Lazy! update' +qa
+  nvim_lua 'vim.pack.update(nil, { force = true })'
   errors="$(nvim_errors)"
   if [[ -n $errors ]]; then
     cp -- "$previous" "$lockfile"
-    "$nvim_bin" --headless '+Lazy! restore' +qa
+    nvim_lua 'vim.pack.update(nil, { force = true, offline = true, target = "lockfile" })'
     printf '%s\n' "$errors" >&2
     printf 'nvim failed to start after the plugin update. Restored the previous plugins; nothing was committed.\n' >&2
     exit 1
   fi
+  # nvim exits before the parser update that the plugin update starts is done.
+  nvim_lua 'require("nvim-treesitter").update():wait(300000)'
   if ! git -C "$repo" diff --quiet -- "$lockfile"; then
     git -C "$repo" commit --quiet -m 'Update nvim plugins' -- "$lockfile"
     if git -C "$repo" push --quiet; then

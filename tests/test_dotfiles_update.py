@@ -10,8 +10,9 @@ TEMPLATE = ROOT / "home/dot_local/bin/executable_dotfiles-update.tmpl"
 FAKE_NVIM = """#!/usr/bin/env bash
 printf 'nvim %s\\n' "$*" >> {calls}
 case "$2" in
-'+Lazy! update') printf '{{"plugin": "new"}}\\n' > {lockfile} ;;
-'+Lazy! load all')
+*lockfile*) ;;
+*vim.pack.update*) printf '{{"plugin": "new"}}\\n' > {lockfile} ;;
+'+qa')
   [[ ${{NVIM_FAILS:-false}} == false ]] || printf 'E5113: Lua chunk: boom\\n' >&2
   ;;
 esac
@@ -36,7 +37,7 @@ def machine(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
     git(repo, "config", "user.name", "Test")
     git(repo, "config", "user.email", "test@example.com")
     (repo / "nvim").mkdir()
-    (repo / "nvim/lazy-lock.json").write_text('{"plugin": "old"}\n')
+    (repo / "nvim/nvim-pack-lock.json").write_text('{"plugin": "old"}\n')
     git(repo, "add", ".")
     git(repo, "commit", "--quiet", "-m", "Initial")
     git(repo, "push", "--quiet", "--set-upstream", "origin", "HEAD")
@@ -65,7 +66,7 @@ def machine(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
         stub.write_text(f'#!/usr/bin/env bash\nprintf "{tool} %s\\n" "$*" >> {calls}\n')
         stub.chmod(0o755)
     nvim = shims / "nvim"
-    lockfile = repo / "nvim/lazy-lock.json"
+    lockfile = repo / "nvim/nvim-pack-lock.json"
     nvim.write_text(FAKE_NVIM.format(calls=calls, lockfile=lockfile))
     nvim.chmod(0o755)
     env = {
@@ -96,7 +97,7 @@ def test_update_commits_and_pushes_a_working_plugin_update(
     ]
     assert git(repo, "log", "-1", "--format=%s").strip() == "Update nvim plugins"
     assert git(repo, "show", "--name-only", "--format=", "HEAD").split() == [
-        "nvim/lazy-lock.json"
+        "nvim/nvim-pack-lock.json"
     ]
     assert git(repo, "rev-list", "--count", "@{u}..HEAD").strip() == "0"
 
@@ -111,8 +112,8 @@ def test_update_restores_plugins_when_nvim_fails(
     assert result.returncode == 1
     assert "E5113" in result.stderr
     assert "nothing was committed" in result.stderr
-    assert (repo / "nvim/lazy-lock.json").read_text() == '{"plugin": "old"}\n'
-    assert "nvim --headless +Lazy! restore +qa" in (script.parent / "calls").read_text()
+    assert (repo / "nvim/nvim-pack-lock.json").read_text() == '{"plugin": "old"}\n'
+    assert (script.parent / "calls").read_text().count('target = "lockfile"') == 1
     assert git(repo, "log", "-1", "--format=%s").strip() == "Initial"
 
 

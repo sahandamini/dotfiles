@@ -2,6 +2,7 @@
 # ── Environment ───────────────────────────────────────────────
 export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_DATA_HOME="$HOME/.local/share"
+export RIPGREP_CONFIG_PATH="$XDG_CONFIG_HOME/ripgrep/config"
 export EDITOR='nvim'
 export VISUAL='nvim'
 if (( ! $+commands[infocmp] )) || [[ -z "$TERM" ]] || ! infocmp "$TERM" >/dev/null 2>&1; then
@@ -32,8 +33,7 @@ SAVEHIST=100000
 setopt EXTENDED_HISTORY INC_APPEND_HISTORY HIST_IGNORE_DUPS HIST_IGNORE_SPACE HIST_REDUCE_BLANKS
 
 # ── Initialization ────────────────────────────────────────────
-# Nix is loaded in .zprofile. Use an absolute mise path so non-login shells
-# work before PATH is set; fall back to PATH.
+# Absolute path so non-login shells work before PATH is set; fall back to PATH.
 _mise="$HOME/.local/bin/mise"
 [[ -x $_mise ]] || _mise=mise
 eval "$("$_mise" activate zsh)"
@@ -54,13 +54,9 @@ lg() {
   fi
   return $rc
 }
-# Keep plain ls usable while eza is not installed yet (fresh machines).
-if (( $+commands[eza] )); then
-  alias ls='eza -1 --icons --group-directories-first'
-fi
-alias k='kubectl'
-alias tree='erd'
-alias gd='hunk diff --watch'
+# Only in a terminal: elsewhere, such as in agent shells, eza waits for file
+# names on its input and a plain ls hangs.
+[[ -t 0 ]] && (( $+commands[eza] )) && alias ls='eza -1 --icons --group-directories-first'
 dotfiles() {
   case "${1:-}" in
   '') cd {{ includeTemplate "checkout-root" .chezmoi.workingTree | quote }} ;;
@@ -71,30 +67,6 @@ dotfiles() {
     ;;
   esac
 }
-gr() {
-  local root
-  root=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
-  cd "$root"
-}
-
-nvim()
-{
-    local nvim_new_dir_file="${XDG_CACHE_HOME:-$HOME/.cache}/nvim/newdir"
-    mkdir -p "$(dirname "$nvim_new_dir_file")"
-    rm -f "$nvim_new_dir_file"
-
-    NVIM_NEW_DIR_FILE="$nvim_new_dir_file" command nvim "$@"
-
-    if [ -f "$nvim_new_dir_file" ]; then
-            local nvim_new_dir="$(cat "$nvim_new_dir_file")"
-            rm -f "$nvim_new_dir_file" > /dev/null
-
-            if [ -n "$nvim_new_dir" ] && [ -d "$nvim_new_dir" ]; then
-                    cd "$nvim_new_dir"
-            fi
-    fi
-}
-
 alias vim='nvim'
 
 function y() {
@@ -113,8 +85,6 @@ export LIMA_INSTANCE={{ .vm.name | quote }}
 {{ end }}
 
 # ── Completion ────────────────────────────────────────────────
-# Completions that CLIs install themselves. Must precede compinit.
-fpath=("$HOME/.local/share/zsh/site-functions" $fpath)
 autoload -Uz compinit
 compinit
 # mise completes its subcommands, task names, and task flags (#USAGE lines).

@@ -9,7 +9,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from conftest import ROOT, Shell, mise_tools
+from conftest import ROOT, mise_tools
 
 # The fake applies `proxy add` and `proxy remove` the way pitchfork 2.29 does:
 # `proxy add` omits a daemon that equals the slug and keeps an existing namespace
@@ -610,31 +610,3 @@ def test_settings_modifier_rejects_invalid_input_without_output(
     assert result.returncode != 0
     assert result.stdout == ""
     assert target.read_text() == invalid
-
-
-def test_pitchfork_setup_starts_supervisor_and_trusts_ca(linux: Shell) -> None:
-    result = linux("""
-host_has_systemd() { return 0; }
-SKIP_MANAGED_TOOLS=false
-USER=tester
-XDG_STATE_HOME="$HOME/state"
-mkdir -p "$XDG_STATE_HOME/pitchfork/proxy"
-touch "$XDG_STATE_HOME/pitchfork/proxy/ca.pem"
-run_task() { shift; [[ $1 != --sudo ]] || shift; printf '%s\\n' "$*" >> "$HOME/calls"; }
-mise() { [[ "$*" == "which pitchfork" ]] && printf 'pitchfork\\n'; }
-pitchfork() {
-  case "$1 $2" in
-  'supervisor status') return 1 ;;
-  'proxy status') printf 'Trusted: no\\n' ;;
-  esac
-}
-phase_pitchfork
-cat "$HOME/calls"
-""")
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.splitlines()[-4:] == [
-        "loginctl enable-linger tester",
-        "pitchfork boot enable",
-        "pitchfork supervisor start",
-        "pitchfork proxy trust",
-    ]

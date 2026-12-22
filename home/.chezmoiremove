@@ -1,3 +1,5 @@
+# Paths these dotfiles used to deploy. Delete this file once every machine has
+# applied it.
 .env.schema
 .config/openbao/caddy-agent.hcl
 .config/openbao/caddy-role.json
@@ -8,8 +10,6 @@
 .config/opencode/tui.json
 .config/opencode/instructions
 .config/television
-.config/mise/tasks/setup-pitchfork
-.config/mise/tasks/new-tanstack-app
 .agents/skills/tools
 .agents/skills/workflow
 .config/herdr/config.toml
@@ -22,3 +22,22 @@
 .agents/skills/tanstack-react-start
 .agents/skills/tanstack-react-start-server-components
 .agents/skills/wayfinder
+.bash_profile
+.agents/skills/browser
+.agents/skills/data-ssot
+.agents/skills/file-pr/scripts
+.config/nvim/lua/plugins
+.config/nvim/lazy-lock.json
+.config/yazi/package.toml
+.markdownlint.json
+.config/nix/nix.conf
+.config/systemd/user/agent-browser*
+.local/bin/caddy-health
+.local/bin/caddy-start
+.local/bin/chrome-devtools-mcp-headless
+{{- /* The dotfiles' old t3 script. T3 Code writes its own command to the same
+     path, so remove the file only while it is still the script. */ -}}
+{{- $t3 := joinPath .chezmoi.homeDir ".local/bin/t3" }}
+{{- if stat $t3 }}{{ if contains "t3 service not installed; run bootstrap.sh" (include $t3) }}
+.local/bin/t3
+{{- end }}{{ end }}

@@ -24,33 +24,23 @@ Chezmoi links `~/dotfiles` to it.
 
 ### Options
 
-Pass bootstrap options after the command:
+Run `bootstrap.sh --help` to list the options. In a terminal on Linux, setup
+shows a checklist of steps:
 
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/sahandamini/dotfiles/main/scripts/bootstrap.sh) --profile core --yes
-```
+- **Developer tools:** the mise tools in `mise-global/`.
+- **Docker, Tailscale, Pitchfork, T3 Code.** On WSL, Docker is off by default,
+  because Docker Desktop for Windows provides it.
+- **Caddy**, only on the Lima VM. It serves the [app URLs](#app-urls).
+- **WSL Windows PATH and automount off**, only on WSL and off by default.
 
-Run `bootstrap.sh --help` to list options.
-
-- Linux core installs base packages, mise, Nix, dotfiles, and the login shell.
-- Linux full also installs the managed tools. An interactive checklist selects
-  the optional steps: Docker, Tailscale, Pitchfork, Caddy (Lima VM only), T3
-  Code, and WSL Windows PATH and automount (WSL only, off by default). Without a
-  terminal, select them with `--with docker,tailscale,pitchfork,caddy,t3`. An
-  explicit `--with` list replaces the default selection.
-- On WSL, the checklist does not preselect Docker. Docker Desktop for Windows
-  provides the client, and setup skips the engine, group, and service steps.
-- T3 Code installs the latest release when its service is missing or broken.
-  After that, `t3 update` moves it to new releases.
-- `--skip-managed-tools` skips the managed tool catalog during setup.
-- The summary lists each installed CLI that is not signed in, with its login
-  command.
+`--with docker,tailscale,pitchfork,caddy,t3` picks the services without the
+checklist. `--yes` never asks, and skips anything that needs a sign-in. Rerun
+setup at any time; it installs only what is missing.
 
 ### macOS
 
-`scripts/darwin.sh` installs the Xcode CLT and mise, signs in to GitHub, installs
-Nix (multi-user, asks for sudo) for the `nix:` tools, applies the dotfiles, and
-runs `mise install`.
+`scripts/darwin.sh` installs the Xcode command line tools and mise, runs
+`mise install`, signs in to GitHub, and applies the dotfiles.
 
 ### Windows
 
@@ -68,12 +58,13 @@ and chezmoi on Windows, then applies only the files that Windows programs read:
 | ----------------------------------------- | ---------------------------------------- |
 | `scripts/bootstrap.sh`, `scripts/bootstrap.ps1` | entry points that fetch the source |
 | `scripts/`                                | macOS and Linux machine setup            |
-| `tests/`                                  | setup regression and smoke tests         |
+| `tests/`                                  | install test and script tests            |
 | `home/`                                   | chezmoi source state for `$HOME`         |
 | `home/.chezmoidata.toml`                  | shared data: app domain, Lima VM, themes |
 | `mise-global/config.toml`                 | global mise settings and plugins         |
 | `mise-global/conf.d/*.toml`               | global tools, grouped by purpose         |
-| `nvim/lazy-lock.json`                     | nvim plugin versions for every machine   |
+| `mise-global/tasks/`                      | global mise tasks, such as `repo-prune`  |
+| `nvim/nvim-pack-lock.json`                | nvim plugin versions for every machine   |
 
 Change the terminal theme (Ghostty, WezTerm, nvim) in
 `home/.chezmoidata.toml`.
@@ -83,35 +74,18 @@ Change the terminal theme (Ghostty, WezTerm, nvim) in
 Run from the repo root:
 
 ```bash
-mise run check                    # shellcheck, ruff, and basedpyright
-mise run test                     # setup regression tests
-mise run test:e2e                 # real Arch and Ubuntu setup in Docker
-mise run debug:linux              # local setup in a fresh Ubuntu container
+mise run test                     # every test; needs Docker
+mise run test:ubuntu              # install in a fresh Ubuntu container
+mise run test:arch                # install in a fresh Arch container
+mise run test:scripts             # pitchfork-register, dotfiles-update, host rules
 ```
 
 Global (works from any directory):
 
 ```bash
-mise run app:new                  # create an app from a template
+mise run repo-prune               # remove merged worktrees and branches
+mise run up-now claude            # upgrade a tool that came out today
 ```
-
-`app:new` asks for a template (`tanstack`, `astro`, or `empty`), an app name,
-and whether to create a public GitHub repo. It checks the name and the repo
-before it changes anything. Then it:
-
-1. Scaffolds `~/apps/<name>` with `copier` and commits it on `main`.
-2. Creates the GitHub repo and pushes `main`, when you chose GitHub.
-3. Allows squash merges only and deletes branches after merge.
-4. Adds a `main` ruleset: changes land through PRs with linear history and
-   resolved threads, force-push and deletion are blocked, and the template's CI
-   checks must pass. Repo admins can bypass it.
-
-GitHub Free has no rulesets on private repos, so `app:new` creates public repos
-only. The templates live in their own fork:
-[sahandamini/tanstack-template](https://github.com/sahandamini/tanstack-template).
-Its README describes the upstream sync.
-
-List everything with `mise tasks --all`.
 
 ## Staying current
 
@@ -123,23 +97,23 @@ update runs `~/.local/bin/dotfiles-update`, which does these steps in order:
    nvim plugin versions that other machines committed.
 3. Install new tools and upgrade the rest (`mise install`, `mise up`).
 4. Update T3 Code (`t3 update --yes`) on machines that run its service.
-5. Update the nvim plugins (`Lazy! update`). `~/.config/nvim/lazy-lock.json`
-   links to `nvim/lazy-lock.json` in the repo, so Lazy writes the new versions
-   into the repo.
-6. Check the plugins. Headless nvim loads every plugin. Any `Error` or
-   `E<number>:` line in its output fails the check.
+5. Update the nvim plugins (`vim.pack.update`).
+   `~/.config/nvim/nvim-pack-lock.json` links to `nvim/nvim-pack-lock.json` in
+   the repo, so nvim writes the new versions into the repo.
+6. Check the plugins. Any `Error` or `E<number>:` line from a headless nvim
+   start fails the check.
 7. If the check passes and the plugin versions changed, commit only
-   `nvim/lazy-lock.json` as "Update nvim plugins" and push it.
-8. If the check fails, restore the previous lockfile, run `Lazy! restore`, and
-   commit nothing. The script prints the error and exits with status 1.
+   `nvim/nvim-pack-lock.json` as "Update nvim plugins" and push it.
+8. If the check fails, restore the previous plugins and commit nothing. The
+   script prints the error and exits with status 1.
 
 The check catches plugins that fail at startup. It cannot catch a bug that
 shows only when you use a feature. To roll back the plugins after such a bug:
 
 ```bash
-git -C ~/.local/share/chezmoi log --oneline -- nvim/lazy-lock.json
-git -C ~/.local/share/chezmoi checkout <good-commit> -- nvim/lazy-lock.json
-nvim --headless '+Lazy! restore' +qa
+git -C ~/.local/share/chezmoi log --oneline -- nvim/nvim-pack-lock.json
+git -C ~/.local/share/chezmoi checkout <good-commit> -- nvim/nvim-pack-lock.json
+nvim --headless '+lua vim.pack.update(nil, { force = true, target = "lockfile" })' +qa
 ```
 
 Then commit the restored lockfile, so other machines get the rollback.
@@ -177,33 +151,35 @@ domain control with a Porkbun DNS record, so it needs a Porkbun API key.
 
 1. In Porkbun, add an A record `*.lab` that points to the VM's Tailscale IP.
 2. In Porkbun, create an API key. Turn on API access for `sahandamini.dev` only.
-3. Run the bootstrap on the VM and select Caddy. Paste the age key from
-   Bitwarden when setup asks. Chezmoi then decrypts the Porkbun keys to
-   `~/.config/caddy-lab/env` (mode 600), and setup starts Caddy. Without the age
-   key, setup asks for the Porkbun keys instead.
+3. Run the bootstrap on the VM and select Caddy. Setup asks for the two Porkbun
+   keys and saves them in `~/.config/caddy-lab/env` (mode 600). They are in
+   Bitwarden as "Porkbun API: sahandamini.dev (Caddy)".
 
-[docs/secrets.md](docs/secrets.md) describes the age key and how to change a
-secret. Read the logs with `journalctl -u caddy-lab -f`.
+To change the keys, edit that file on the VM, run
+`sudo systemctl restart caddy-lab`, and update Bitwarden. Read the logs with
+`journalctl -u caddy-lab -f`.
 
 ## Rebuild the VM
 
-Use these steps when the VM breaks or you recreate it. The dotfiles restore
-the tools and config. The steps below restore the state that the dotfiles do
-not hold.
+Use these steps when the VM breaks or you recreate it. They restore the state
+that the dotfiles do not hold.
 
-1. Create and start `devbox` as in [Lima VM](#lima-vm). Then run the bootstrap
-   on the VM.
-2. When setup asks for the age key, paste it from Bitwarden.
-3. A new VM has new SSH host keys. On the Mac, compare the fingerprint from
+1. In the Tailscale admin console, delete the old `lima-devbox` machine.
+   Otherwise the new VM gets the name `lima-devbox-1`.
+2. Create and start `devbox` as in [Lima VM](#lima-vm). Then run the bootstrap
+   on the VM and keep every step selected.
+3. Open the Tailscale link when it appears, and sign in. Paste the two Porkbun
+   keys from Bitwarden when setup asks.
+4. A new VM has new SSH host keys. On the Mac, compare the fingerprint from
    `limactl shell devbox -- ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`
    with the SSH warning. If they match, run `ssh-keygen -R lima-devbox`.
-4. Run `tailscale ip -4` on the VM. If the address changed, update the `*.lab`
+5. Run `tailscale ip -4` on the VM. If the address changed, update the `*.lab`
    A record in Porkbun and the address in `home/.chezmoidata.toml`.
-5. Sign in on the VM: `gh auth login`, `claude`, `codex`, and
+6. Sign in on the VM: `gh auth login`, `claude`, `codex`, and
    `coderabbit auth login`.
-6. Pair each device again with `mise run t3-pair`.
-7. Clone the repos into `~/dev`.
-8. Restore each project's `.env.local` values from Bitwarden. Old encrypted
+7. Pair each device: `t3 pair --tailscale --tailscale-serve-port 8443`.
+8. Clone the repos into `~/dev`.
+9. Restore each project's `.env.local` values from Bitwarden. Old encrypted
    values do not decrypt, because each VM has its own varlock key.
 
 ## Updating from upstream

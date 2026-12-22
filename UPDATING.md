@@ -39,7 +39,7 @@ Keep:
 
 - The Lima VM `devbox` on the Mac, with no host mounts and
   `minimumLimaVersion: 2.2.0`: its template, the Mac SSH entries, the
-  `host_is_lima` check, and the Lima-only setup steps. Upstream moved its home
+  Lima check in `scripts/linux.sh`, and its `caddy` step. Upstream moved its home
   server to a dedicated Arch machine and removed Lima.
 - WSL support: the `wsl` host kind, its ignore rules, the `wsl_interop` setup
   step, and the Docker Desktop default. Upstream removed WSL.
@@ -49,34 +49,28 @@ Keep:
 - Catppuccin Macchiato with no light/dark pair.
 - Emacs key bindings in zsh (`bindkey -e`), not vi mode.
 - Global Node 24, not 22. CodeRabbit CLI 1.0 needs Node 24.6 or later.
-- Worktrunk hook approval steps and dev URL reports in `home/AGENTS.md`, and the
-  `pre-start` copy hook in `home/dot_config/worktrunk/config.toml`.
-- The CodeRabbit CLI check before each PR review request, in `home/AGENTS.md`.
+- The Worktrunk hook approval steps and dev URL reports in `home/AGENTS.md`,
+  `repo-prune` without `--yes`, and the `pre-start` copy hook in
+  `home/dot_config/worktrunk/config.toml`.
+- `pitchfork-register` and its test. The Worktrunk hooks in the app repos call
+  it. Upstream moved this into its app template.
+- The CodeRabbit CLI check before each PR review request, in the `ship` skill.
 - The `varlock` skill. Upstream removed it; every fork project uses varlock.
 - No lazygit `Ctrl+-` key that opens yazi. When Sahand asks how the fork
   differs from upstream, mention this key so Sahand can reconsider it.
-- The browser MCP on the Mac attaches to Google Chrome, not Helium. The devbox
-  runs only the headless fallback: no agent browser services or noVNC viewer.
-  T3's own browser sandbox (`setup_t3_browser`) stays; it is not an agent
-  browser service.
-  Windows gets no Claude or browser config.
-- nvim plugin versions in `nvim/lazy-lock.json` at the repo root, linked into
-  `~/.config/nvim`. `dotfiles update` updates the plugins, checks that nvim
-  starts, and commits only the lockfile. Upstream commits a plain managed
-  lockfile, which prompts a chezmoi conflict after each Lazy update.
-- Caddy for `*.lab.sahandamini.dev` with the Porkbun DNS plugin: the
-  `setup-caddy` task, the Lima-only `caddy` setup step, and the age-encrypted
-  `~/.config/caddy-lab/env`. The step asks for the Porkbun keys when age is not
-  set up.
-- Age encryption for the dotfiles' own secrets (`scripts/common.sh`,
-  `docs/secrets.md`). Upstream removed age.
-- Sign-in reminders in the setup summary for GitHub, Vercel, Railway, and
-  Pulumi. The reminders only print text and never start a login.
+- `catppuccin/nvim` through `lua/theme.lua.tmpl`. Neovim's built-in catppuccin
+  has no Macchiato.
+- nvim plugin versions in `nvim/nvim-pack-lock.json` at the repo root, linked
+  into `~/.config/nvim`. `dotfiles update` updates the plugins, checks that nvim
+  starts, and commits only the lockfile. Upstream manages the lockfile as a
+  plain file, which prompts a chezmoi conflict after each update.
+- Caddy for `*.lab.sahandamini.dev` with the Porkbun DNS plugin, as its own
+  Lima-only `caddy` step in `scripts/linux.sh`. It runs as the login user.
+  Upstream's separate account adds little here, because agents on the VM have
+  passwordless sudo.
 - The fork's `[proxy]` and `[vm]` values in `home/.chezmoidata.toml`.
-- App templates from the `sahandamini/tanstack-template` fork (`tanstack` and
-  `astro`). The fork removes jj and upstream's domain. Its README has its own
-  sync steps.
-- Repos in `~/dev`, and the Repos section of `home/AGENTS.md`.
+- Repos in `~/dev`, not only `~/apps`: `trusted_config_paths` and `repo-prune`.
+- The Python tests in `tests/`, run by `mise run test:scripts`.
 - The Style section in `home/AGENTS.md`. Upstream removed its code and writing
   rules.
 - The fork's Claude auto mode environment text in `home/dot_claude/settings.json`.
@@ -85,14 +79,15 @@ Exclude:
 
 - Jujutsu and everything built on it.
 - The T3 Code fork runtime: `T3_FORK_*`, `switch_t3_to_fork`, `t3-update`, the
-  Python `t3` launcher, and the `T3_VERSION` pin. Install the official
-  `t3@latest`.
+  Python `t3` launcher, and the `T3_VERSION` pin. Install the official release,
+  unpinned: an old pin once left a launcher that newer releases reject.
 - tmux, sesh, Workmux, herdr, opencode, pi, and gh-dash.
 - playwriter, lavish-axi, and open-code-review.
 - The Microsoft work setup and Azure tools.
 - The Sentry CLI. Skin Groove sends no analytics or error data, and no other
   project uses Sentry.
 - `get-url`. The fork template writes no `.env.workspace.local`.
+- The `career-ops-scan` job scanner.
 - Upstream's personal infrastructure: the home server and Omarchy setup
   (`omarchy` template, Omarchy nvim and skills-folder scripts, agent browser
   services), Cloudflare DNS and its tools (`cf`, `wrangler`, `caddy-cf` and
@@ -105,14 +100,8 @@ Exclude:
 
 These fix upstream bugs. Do not let a sync undo them.
 
-- macOS Nix: install with `--daemon`, then source
-  `/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh`. The installer
-  rejects `--no-daemon` on macOS.
 - Login shell: use `/usr/bin/zsh`, never `command -v zsh`. A zsh under `$HOME`
   disappears with its tool, and sshd then rejects every login.
-- T3 Code: install `t3@latest` with `service install` when the service is
-  missing or broken. After that, `t3 update` moves to new releases. An old pin
-  once left a launcher that newer releases reject.
 - Claude skills: keep `run_after_link-claude-skills.sh`, which links each skill
   into `~/.claude/skills` by name. Do not take upstream's single
   `~/.claude/skills` → `~/.agents/skills` link or its
@@ -135,9 +124,9 @@ These fix upstream bugs. Do not let a sync undo them.
 5. Update README and setup steps when commands or layout change.
 6. Review the full diff for dropped settings, stale references, broken paths,
    and secrets.
-7. Run `mise run check`, `mise run test`, and `git diff --check` on the Lima
-   VM. The setup tests need Linux. Run `mise run test:e2e` when Docker is
-   available. Run `chezmoi apply --dry-run` on the Mac and on the VM.
+7. Run `mise run test`, `shellcheck` on the changed scripts, and
+   `git diff --check`. For a setup change, run the bootstrap in a scratch Lima
+   VM. Run `chezmoi apply --dry-run` on the Mac and on the VM.
 8. Show a short change summary and the test results.
 9. Commit and push to `origin` only when the user asks. Never push to
    `upstream`.
@@ -147,4 +136,4 @@ These fix upstream bugs. Do not let a sync undo them.
 
 Do not replace the chezmoi layout with a blind merge or tree copy.
 
-Last synced upstream commit: `4278b13` (2026-12-14).
+Last synced upstream commit: `7c9e458` (2026-12-22).

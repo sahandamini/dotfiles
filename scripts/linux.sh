@@ -298,13 +298,14 @@ main() {
   fi
 
   section System
+  # The CodeRabbit CLI installer needs unzip.
   if command -v pacman > /dev/null; then
     # No -y: refreshing without a full upgrade can leave Arch partly upgraded.
-    root 'Installing base packages' pacman -S --needed --noconfirm base-devel git zsh
+    root 'Installing base packages' pacman -S --needed --noconfirm base-devel git unzip zsh
   else
     root 'Updating the package index' apt-get -o Acquire::Retries=3 update
     root 'Installing base packages' env DEBIAN_FRONTEND=noninteractive \
-      apt-get install -y build-essential git zsh
+      apt-get install -y build-essential git unzip zsh
   fi
   if [[ "$(getent passwd "$USER" | cut -d: -f7)" != "$zsh" ]]; then
     root 'Making Zsh your login shell' usermod -s "$zsh" "$USER"

@@ -167,7 +167,7 @@ sign_in_row() {
   if is_signed_in "$1"; then
     ok "$1" 'signed in'
   else
-    say --foreground 214 "$(printf '  ! %-22s %s' "$1" "run: $2")"
+    say --foreground 196 "$(printf '  ✗ %-22s %s' "$1" "run: $2")"
   fi
 }
 

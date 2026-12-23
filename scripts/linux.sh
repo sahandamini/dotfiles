@@ -150,6 +150,18 @@ choose_steps() {
     --cursor-prefix '[ ] ' --selected-prefix '[x] ' --unselected-prefix '[ ] ' "${options[@]}"
 }
 
+# Sign-ins
+
+sign_in_notes() {
+  gh auth status > /dev/null 2>&1 || NOTES+=('Sign in to GitHub: gh auth login --web')
+  claude auth status > /dev/null 2>&1 < /dev/null || NOTES+=('Sign in to Claude: claude auth login')
+  codex login status > /dev/null 2>&1 < /dev/null || NOTES+=('Sign in to Codex: codex login')
+  # This exits 0 when signed out.
+  if coderabbit auth status 2>&1 < /dev/null | grep -i 'signed out' > /dev/null; then
+    NOTES+=('Sign in to CodeRabbit: coderabbit auth login')
+  fi
+}
+
 # Services
 
 setup_docker() {
@@ -324,7 +336,7 @@ main() {
     section 'Developer tools'
     mise install
     ok 'Developer tools' 'up to date'
-    gh auth status > /dev/null 2>&1 || NOTES+=('Sign in to GitHub: gh auth login --web')
+    sign_in_notes
   else
     # The gh-stack script reads this.
     export DOTFILES_SKIP_MANAGED_TOOLS=true

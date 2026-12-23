@@ -5,5 +5,3 @@ __pycache__/
 .ruff_cache/
 node_modules/
 .zcompdump*
-home/**/age-key.txt
-home/**/private_age-key.txt

@@ -1,6 +1,2 @@
 [tools]
-"kubectl" = "latest"
-"helm" = "latest"
-"pulumi" = "latest"
 "railway" = "5.63.1"
-"vercel" = "latest"

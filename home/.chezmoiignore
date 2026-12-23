@@ -10,15 +10,10 @@ dotfiles
 {{ if ne $host "linux" }}
 .config/caddy-lab
 .config/pitchfork
-.config/mise/tasks/setup-caddy
-.local/bin/chrome-devtools-mcp-headless
 {{ end }}
 {{ if eq $host "mac" }}
 {{/* Only the devbox shares URLs over the tailnet. */ -}}
 .agents/skills/tailnet-publish
-{{ end }}
-{{ if not (has $host (list "linux" "mac")) }}
-.claude.json
 {{ end }}
 {{ if ne .chezmoi.os "darwin" }}
 .config/lima
@@ -37,8 +32,4 @@ dotfiles
 !.ssh{,/**}
 !.config
 !.config/wezterm{,/**}
-{{ end }}
-{{/* Without age, chezmoi keeps the .age suffix in target names. */ -}}
-{{ if ne (get .chezmoi.config "encryption" | default "") "age" }}
-.config/caddy-lab/env{,.age}
 {{ end }}

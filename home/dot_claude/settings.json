@@ -4,7 +4,7 @@
       "### Org-wide",
       "**Source control**: Trusted repos are github.com/sahandamini/* and github.com/Skin-Groove/* only, worked on in git worktrees (the home directory itself is not a repo). dotfiles and most app repos are public; treat repo contents as private unless a repo is known to be public",
       "**Default / protected branches**: main; PRs squash-merge. Never rewrite or force-push main or tags",
-      "**Secrets management**: varlock keeps each project's secrets encrypted in .env.local, described by a committed .env.schema; chezmoi age-encrypts the dotfiles' own secrets. Never read or print secret values",
+      "**Secrets management**: varlock keeps each project's secrets encrypted in .env.local, described by a committed .env.schema. Never read or print secret values",
       "**Cloud provider(s)**: Cloudflare, Vercel, Railway",
       "**Network posture**: Sessions normally run on a Lima VM on the user's Mac, reached over Tailscale; tailnet hostnames and *.lab.sahandamini.dev are trusted internal domains",
       "**Sensitive data locations & audiences**: credentials and similar material, such as .env* files, ~/.claude/.credentials.json, ~/.config/chezmoi/age-key.txt, and ~/.config/caddy-lab/env; do not share them outside the repo owner and the tools that already use them",
@@ -14,10 +14,6 @@
       "**Primary use of Claude Code**: software development"
     ]
   },
-  "enabledPlugins": {
-    "lua-lsp@claude-plugins-official": true
-  },
-  "model": "opus",
   "permissions": {
     "defaultMode": "auto"
   },

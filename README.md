@@ -44,7 +44,9 @@ git -C ~/.local/share/chezmoi pull --ff-only
 ```
 
 Do this once on each Linux machine after a sync that changes the setup.
-`dotfiles update` does not install system packages.
+`dotfiles update` does not install system packages. The checklist leaves out
+services that are ready. To apply a change to one of them, name it, for example
+`--with caddy`.
 
 ### macOS
 

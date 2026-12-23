@@ -153,13 +153,14 @@ choose_steps() {
 # Sign-ins
 
 is_signed_in() {
+  local status
   case "$1" in
   GitHub) gh auth status ;;
   Tailscale) tailscale status ;;
   Claude) claude auth status ;;
   Codex) codex login status ;;
   # Its exit status is 0 when signed out.
-  CodeRabbit) [[ $(coderabbit auth status 2>&1) != *'signed out'* ]] ;;
+  CodeRabbit) status="$(coderabbit auth status)" && [[ $status != *'signed out'* ]] ;;
   esac > /dev/null 2>&1 < /dev/null
 }
 
@@ -173,12 +174,16 @@ sign_in_row() {
 }
 
 show_sign_ins() {
+  local ssh=''
   section Sign-ins
   sign_in_row GitHub 'gh auth login --web'
   # A plain 'up' does nothing while signed in, and a new sign-in drops the
-  # connection that an SSH session uses.
+  # connection that an SSH session uses. It must repeat the settings in use.
+  if tailscale debug prefs 2> /dev/null | grep '"RunSSH": true' > /dev/null; then
+    ssh=' --ssh'
+  fi
   ! command -v tailscale > /dev/null || sign_in_row Tailscale 'sudo tailscale up' \
-    "sudo tailscale up --force-reauth --operator=$USER, not over SSH"
+    "sudo tailscale up --force-reauth --operator=$USER$ssh, not over SSH"
   sign_in_row Claude 'claude auth login'
   sign_in_row Codex 'codex login'
   sign_in_row CodeRabbit 'coderabbit auth login'

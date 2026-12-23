@@ -163,9 +163,10 @@ is_signed_in() {
   esac > /dev/null 2>&1 < /dev/null
 }
 
+# sign_in_row NAME LOGIN [RELOGIN]
 sign_in_row() {
   if is_signed_in "$1"; then
-    ok "$1" "signed in (relogin: $2)"
+    ok "$1" "signed in (relogin: ${3:-$2})"
   else
     say --foreground 196 "$(printf '  ✗ %-22s %s' "$1" "run: $2")"
   fi
@@ -174,7 +175,10 @@ sign_in_row() {
 show_sign_ins() {
   section Sign-ins
   sign_in_row GitHub 'gh auth login --web'
-  ! command -v tailscale > /dev/null || sign_in_row Tailscale 'sudo tailscale up'
+  # A plain 'up' does nothing while signed in, and a new sign-in drops the
+  # connection that an SSH session uses.
+  ! command -v tailscale > /dev/null || sign_in_row Tailscale 'sudo tailscale up' \
+    "sudo tailscale up --force-reauth --operator=$USER, not over SSH"
   sign_in_row Claude 'claude auth login'
   sign_in_row Codex 'codex login'
   sign_in_row CodeRabbit 'coderabbit auth login'

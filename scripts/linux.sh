@@ -118,8 +118,14 @@ is_ready() {
   pitchfork) MISE_AUTO_INSTALL=false pitchfork supervisor status ;;
   caddy) systemctl is-active caddy-lab && has_porkbun_keys ;;
   wsl_interop) [[ $(wsl_conf interop.appendWindowsPath) == false && $(wsl_conf automount.enabled) == false ]] ;;
-  # The desktop app brings its own server and command.
-  t3) [[ -f $HOME/.config/systemd/user/t3code.service || -x $HOME/.t3/bin/t3 ]] ;;
+  # The desktop app brings its own server and command. Applying the dotfiles
+  # deletes their old t3 script, so T3 Code must then install its command.
+  t3)
+    [[ -x $HOME/.t3/bin/t3 ]] || {
+      [[ -f $HOME/.config/systemd/user/t3code.service && -x $HOME/.local/bin/t3 ]] \
+        && ! grep -F 't3 service not installed; run bootstrap.sh' "$HOME/.local/bin/t3"
+    }
+    ;;
   esac > /dev/null 2>&1
 }
 
@@ -259,7 +265,7 @@ ask_porkbun_keys() {
 setup_caddy() {
   local caddy="$HOME/.local/bin/caddy" arch=amd64 tmp
   if ! has_porkbun_keys && ! ask_porkbun_keys; then
-    warn "Caddy needs the Porkbun API keys. Rerun setup in a terminal and select Caddy, or write them to $PORKBUN_ENV."
+    warn "Caddy needs the Porkbun API keys. Rerun setup in a terminal and select Caddy to enter them."
     return
   fi
   tmp="$(mktemp -d)"

@@ -6,7 +6,7 @@ Global rules for Sahand's agents.
 
 - Most sessions run on `devbox`, a Lima Ubuntu VM on Sahand's MacBook Pro. Some run on the Mac itself. Sahand connects over Tailscale from the Mac, an iPhone, and a Windows PC. Clients and the VM share no filesystem.
 - On the VM, a localhost link does not work for Sahand. To share a URL or a file, use the `tailnet-publish` skill. On the Mac, localhost links are fine.
-- Chezmoi manages the config on every machine from [sahandamini/dotfiles](https://github.com/sahandamini/dotfiles). Edit the source in your worktree, never the deployed file. Then run `chezmoi apply --source <worktree>/home <deployed file>`.
+- Chezmoi manages the config on every machine from [sahandamini/dotfiles](https://github.com/sahandamini/dotfiles). Edit the source in your worktree, never the deployed file. Then run `chezmoi apply --source <worktree>/home <deployed file>`. That skips scripts: after you change one, run `chezmoi apply --source <worktree>/home --include scripts`.
 - Repos live in `~/dev`. Most are public. Never commit secrets or private details, and never read or print secret values. Projects keep secrets with varlock: use the `varlock` skill.
 
 ## Rules/Workflow

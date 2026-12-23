@@ -152,14 +152,32 @@ choose_steps() {
 
 # Sign-ins
 
-sign_in_notes() {
-  gh auth status > /dev/null 2>&1 || NOTES+=('Sign in to GitHub: gh auth login --web')
-  claude auth status > /dev/null 2>&1 < /dev/null || NOTES+=('Sign in to Claude: claude auth login')
-  codex login status > /dev/null 2>&1 < /dev/null || NOTES+=('Sign in to Codex: codex login')
-  # This exits 0 when signed out.
-  if coderabbit auth status 2>&1 < /dev/null | grep -i 'signed out' > /dev/null; then
-    NOTES+=('Sign in to CodeRabbit: coderabbit auth login')
+is_signed_in() {
+  case "$1" in
+  GitHub) gh auth status ;;
+  Tailscale) tailscale status ;;
+  Claude) claude auth status ;;
+  Codex) codex login status ;;
+  # Its exit status is 0 when signed out.
+  CodeRabbit) [[ $(coderabbit auth status 2>&1) != *'signed out'* ]] ;;
+  esac > /dev/null 2>&1 < /dev/null
+}
+
+sign_in_row() {
+  if is_signed_in "$1"; then
+    ok "$1" 'signed in'
+  else
+    say --foreground 214 "$(printf '  ! %-22s %s' "$1" "run: $2")"
   fi
+}
+
+show_sign_ins() {
+  section Sign-ins
+  sign_in_row GitHub 'gh auth login --web'
+  ! command -v tailscale > /dev/null || sign_in_row Tailscale 'sudo tailscale up'
+  sign_in_row Claude 'claude auth login'
+  sign_in_row Codex 'codex login'
+  sign_in_row CodeRabbit 'coderabbit auth login'
 }
 
 # Services
@@ -336,7 +354,6 @@ main() {
     section 'Developer tools'
     mise install
     ok 'Developer tools' 'up to date'
-    sign_in_notes
   else
     # The gh-stack script reads this.
     export DOTFILES_SKIP_MANAGED_TOOLS=true
@@ -359,6 +376,8 @@ main() {
     "setup_$step"
     [[ $WARNED == true ]] || ok "${NAMES[$step]}" "$(version "$step" --version)"
   done
+
+  [[ " ${steps[*]} " != *' tools '* ]] || show_sign_ins
 
   say --border rounded --border-foreground 82 --padding '0 3' --margin '1 0' '✓ Setup complete'
   for step in "${NOTES[@]}"; do

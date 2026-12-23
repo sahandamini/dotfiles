@@ -68,8 +68,8 @@ Keep:
   Lima-only `caddy` step in `scripts/linux.sh`. It runs as the login user.
   Upstream's separate account adds little here, because agents on the VM have
   passwordless sudo.
-- Two small changes to the messages in `scripts/linux.sh`: `sign_in_notes` also
-  covers Claude, Codex, and CodeRabbit, and a step that warned gets no `✓`.
+- Two small changes to the messages in `scripts/linux.sh`: `show_sign_ins`
+  lists every sign-in with its status, and a step that warned gets no `✓`.
 - The fork's `[proxy]` and `[vm]` values in `home/.chezmoidata.toml`.
 - Repos in `~/dev`, not only `~/apps`: `trusted_config_paths` and `repo-prune`.
 - The Python tests in `tests/`, run by `mise run test:scripts`.

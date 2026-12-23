@@ -124,7 +124,8 @@ These fix upstream bugs. Do not let a sync undo them.
 5. Update README and setup steps when commands or layout change.
 6. Review the full diff for dropped settings, stale references, broken paths,
    and secrets.
-7. Run `mise run test`, `shellcheck` on the changed scripts, and
+7. Run `mise run test`, `mise x shellcheck -- shellcheck` on the
+   changed scripts, and
    `git diff --check`. For a setup change, run the bootstrap in a scratch Lima
    VM. Run `chezmoi apply --dry-run` on the Mac and on the VM.
 8. Show a short change summary and the test results.

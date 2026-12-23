@@ -28,6 +28,7 @@ fi
 # Containers have no systemd to run services with.
 [[ -d /run/systemd/system ]] || SERVICES=()
 NOTES=()
+WARNED=false
 INTERACTIVE=false
 if [[ -t 0 && -t 1 && ${DOTFILES_ASSUME_YES:-false} != true ]]; then
   INTERACTIVE=true
@@ -64,6 +65,7 @@ ok() {
 warn() {
   say --foreground 214 "  ! $1"
   NOTES+=("$1")
+  WARNED=true
 }
 
 # Runs a command behind a spinner, which prints its output only if it fails.
@@ -151,6 +153,8 @@ choose_steps() {
 # Services
 
 setup_docker() {
+  # Docker Desktop for Windows owns the engine. Its link dangles while it is stopped.
+  [[ ! -L /usr/bin/docker ]] || return 0
   if ! command -v docker > /dev/null; then
     if command -v pacman > /dev/null; then
       root 'Installing Docker' pacman -S --needed --noconfirm docker docker-buildx docker-compose
@@ -339,8 +343,9 @@ main() {
   for step in "${steps[@]}"; do
     [[ -v NAMES[$step] ]] || continue
     section "${NAMES[$step]}"
+    WARNED=false
     "setup_$step"
-    ok "${NAMES[$step]}" "$(version "$step" --version)"
+    [[ $WARNED == true ]] || ok "${NAMES[$step]}" "$(version "$step" --version)"
   done
 
   say --border rounded --border-foreground 82 --padding '0 3' --margin '1 0' '✓ Setup complete'

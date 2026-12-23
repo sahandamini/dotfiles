@@ -35,7 +35,16 @@ shows a checklist of steps:
 
 `--with docker,tailscale,pitchfork,caddy,t3` picks the services without the
 checklist. `--yes` never asks, and skips anything that needs a sign-in. Rerun
-setup at any time; it installs only what is missing.
+setup at any time; it installs only what is missing. On a machine that has the
+dotfiles, setup does not pull them, so pull first:
+
+```bash
+git -C ~/.local/share/chezmoi pull --ff-only
+~/.local/share/chezmoi/scripts/bootstrap.sh
+```
+
+Do this once on each Linux machine after a sync that changes the setup.
+`dotfiles update` does not install system packages.
 
 ### macOS
 
